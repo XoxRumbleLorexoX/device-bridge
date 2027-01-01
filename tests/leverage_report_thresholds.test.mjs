@@ -37,7 +37,7 @@ async function reportState({ tamperPrefix = false } = {}) {
     note: 'THRESHOLD-NOTE-SECRET',
   }, { clock: () => Date.parse('2026-09-29T08:00:00.000Z') });
   await store.transaction(state => {
-    if (tamperPrefix) state.outcome_measurements[0] = { ...state.outcome_measurements[0], value: 999 };
+    if (tamperPrefix) state.outcome_measurements[0] = { ...state.outcome_measurements[0], value: 917364821 };
     for (let index = 1; index <= 8; index += 1) state.outcome_measurements.push(...pair('HOLDOUT', index, index <= 4 ? 10 : 20, ['HOLDOUT-EVIDENCE-SECRET']));
   });
   return store.read();
@@ -92,7 +92,7 @@ test('report degrades to a sanitized boundary-integrity state instead of leaking
   const html = renderLeverageReport(state, { generated_at: '2026-09-29T09:00:00.000Z' });
   assert.match(html, /boundary_integrity_failed/u);
   assert.doesNotMatch(html, /prefix changed/u);
-  assert.doesNotMatch(html, /999/u);
+  assert.doesNotMatch(html, /917364821/u);
 });
 
 test('report handles stores with no registered thresholds', () => {
