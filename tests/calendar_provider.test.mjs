@@ -223,6 +223,8 @@ test('collect-calendar CLI persists minimized events without printing calendar c
   const { root, path } = await calendarFixture();
   const storePath = join(root, 'cli-store.json');
   const { stdout, stderr } = await execFile(process.execPath, [
+    // Keep the child process in the same collection window as the fixed fixtures.
+    '--import', `data:text/javascript,Date.now=()=>${now}`,
     join(process.cwd(), 'src', 'cli.mjs'), 'leverage', 'collect-calendar',
     '--file', path, '--label', 'cli-calendar', '--since', '30d', '--store', storePath,
   ], { encoding: 'utf8', timeout: 15000 });
