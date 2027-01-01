@@ -134,6 +134,8 @@ test('collect-git CLI is explicit, persists only minimized events and does not p
   const { root, repository } = await repositoryFixture();
   const storePath = join(root, 'cli-leverage.json');
   const { stdout, stderr } = await execFile(process.execPath, [
+    // Keep the child process in the same collection window as the fixed fixtures.
+    '--import', `data:text/javascript,Date.now=()=>${Date.parse('2026-09-25T12:00:00Z')}`,
     join(process.cwd(), 'src', 'cli.mjs'), 'leverage', 'collect-git',
     '--repo', repository, '--label', 'cli-project', '--since', '10d', '--store', storePath,
   ], { encoding: 'utf8', timeout: 15000 });
