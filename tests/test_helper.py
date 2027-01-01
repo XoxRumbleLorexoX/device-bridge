@@ -23,6 +23,7 @@ class FixtureUI:
                      'locked': False, 'screen': {'width': 390, 'height': 844, 'scale': 3, 'orientation': 'portrait'},
                      'elements': [{'text': 'Target', 'rect': {'x': 20, 'y': 30, 'width': 12, 'height': 12}, 'clickable': True}],
                      'consistent': True, 'captured_at': time.time(), 'atomic': False,
+                     'observation_mode': 'full', 'ax_status': 'available',
                      'image': {'data': 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Wl2n0cAAAAASUVORK5CYII=', 'mimeType': 'image/png'}}
     def call(self, req, deadline):
         if req['op'] == 'observe':
@@ -78,6 +79,8 @@ class HelperTests(unittest.TestCase):
         request = self.scoped('act', observation_id=before['observation_id'], action={'kind': 'insert_text', 'text': text}, expected_text=text)
         result = self.helper.handle(request)
         self.assertEqual(result['data']['status'], 'verified')
+        self.assertIs(result['data']['precondition_text_absent'], True)
+        self.assertEqual(result['data']['evidence'], 'New exact AX text postcondition matched.')
         self.assertEqual(self.ui.mutations, 1)
         self.assertIn('image', result['data']['after'])
         record = self.helper.db.execute("SELECT result FROM requests WHERE id=?", (request['request_id'],)).fetchone()[0]
@@ -86,6 +89,32 @@ class HelperTests(unittest.TestCase):
         observation = self.helper.db.execute('SELECT payload FROM observations').fetchone()[0]
         self.assertNotIn('iVBOR', observation)
         self.assertNotIn(text, observation)
+
+    def test_preexisting_text_postcondition_rejected_before_duplicate_input(self):
+        text = 'Already visible'
+        self.ui.data['elements'][0]['text'] = text
+        before = self.observe()
+        request = self.scoped('act', observation_id=before['observation_id'],
+                              action={'kind': 'insert_text', 'text': text}, expected_text=text)
+        self.assert_code(self.helper.handle(request), 'PRECONDITION_NOT_MET')
+        self.assertEqual(self.ui.mutations, 0)
+        self.assertEqual(self.observe()['elements'][0]['text'], text)
+
+    def test_preexisting_tap_postcondition_rejected_before_tap(self):
+        request = self.mutation(expected_text='Target')
+        self.assert_code(self.helper.handle(request), 'PRECONDITION_NOT_MET')
+        self.assertEqual(self.ui.mutations, 0)
+
+    def test_launch_cannot_use_text_postcondition(self):
+        request = self.scoped('act', action={'kind': 'launch'}, expected_text='Target')
+        self.assert_code(self.helper.handle(request), 'INVALID_ARGUMENT')
+        self.assertEqual(self.ui.mutations, 0)
+
+    def test_empty_or_whitespace_postcondition_rejected_before_input(self):
+        for text in ('', ' ', '\t', '\n'):
+            request = self.mutation(expected_text=text)
+            self.assert_code(self.helper.handle(request), 'INVALID_ARGUMENT')
+        self.assertEqual(self.ui.mutations, 0)
 
     def test_duplicate_mutation_not_replayed(self):
         request = self.mutation()
@@ -140,6 +169,42 @@ class HelperTests(unittest.TestCase):
         next_session = self.call('session_open', grant_id='fixture')['data']
         self.assertGreater(next_session['fence'], self.session['fence'])
 
+    def test_cancel_wrong_session_does_not_claim_stop_or_disable_real_lease(self):
+        self.observe()
+        wrong_id = str(uuid.uuid4())
+        self.assert_code(self.call('cancel', session_id=wrong_id), 'PERMISSION_DENIED')
+        self.assert_code(self.call('cancel', session_id={'bad': 'id'}), 'INVALID_ARGUMENT')
+        self.assertTrue(json.loads((self.root / 'control/lease.json').read_text())['enabled'])
+        self.assertEqual(self.helper.db.execute('SELECT count(*) FROM observations').fetchone()[0], 1)
+        self.assert_code(self.call('session_open', grant_id='fixture'), 'WRITER_BUSY')
+        self.assertEqual(self.call('cancel', session_id=self.session['session_id'])['data']['state'], 'stopped')
+        self.assertFalse(json.loads((self.root / 'control/lease.json').read_text())['enabled'])
+
+    def test_cancel_foreign_session_is_denied_without_touching_owner_lease(self):
+        foreign_token = 'b' * 64
+        self.policy['operators']['visitor'] = {
+            'credential_sha256': hashlib.sha256(foreign_token.encode()).hexdigest(),
+            'revoked': False, 'expires': time.time() + 3600, 'grants': {},
+        }
+        self.write_policy()
+        request = self.req('cancel', session_id=self.session['session_id'])
+        request['principal'] = 'visitor'
+        request['credential'] = foreign_token
+        self.assert_code(self.helper.handle(request), 'PERMISSION_DENIED')
+        self.assertTrue(json.loads((self.root / 'control/lease.json').read_text())['enabled'])
+        self.assertEqual(self.observe()['app'], h.FIXTURE)
+        self.assertEqual(self.call('cancel', session_id=self.session['session_id'])['data']['state'], 'stopped')
+
+    def test_cancel_already_stopped_owned_session_is_idempotent_without_stopping_new_one(self):
+        old_id = self.session['session_id']
+        self.assertEqual(self.call('cancel', session_id=old_id)['data']['state'], 'stopped')
+        self.session = self.call('session_open', grant_id='fixture')['data']
+        self.assertEqual(self.call('cancel', session_id=old_id)['data']['state'], 'stopped')
+        lease = json.loads((self.root / 'control/lease.json').read_text())
+        self.assertTrue(lease['enabled'])
+        self.assertEqual(lease['session_id'], self.session['session_id'])
+        self.assertEqual(self.observe()['app'], h.FIXTURE)
+
     def test_stop_and_status_without_springboard(self):
         (self.root / 'STOP').touch()
         self.assertEqual(self.call('status')['data']['state'], 'recovery_required')
@@ -167,7 +232,8 @@ class HelperTests(unittest.TestCase):
         self.assert_code(self.helper.handle(self.scoped('observe')), 'PERMISSION_DENIED')
 
     def test_stale_epoch_orientation_tree_and_process(self):
-        for key, value in [('epoch', 'new'), ('pid', 101), ('screen', {'orientation': 'landscape'})]:
+        for key, value in [('epoch', 'new'), ('pid', 101),
+                           ('screen', {**self.ui.data['screen'], 'orientation': 'landscape'})]:
             request = self.mutation(); old = self.ui.data[key]; self.ui.data[key] = value
             self.assert_code(self.helper.handle(request), 'STALE_OBSERVATION'); self.ui.data[key] = old
         request = self.mutation(); self.ui.data['elements'][0]['text'] = 'Changed'

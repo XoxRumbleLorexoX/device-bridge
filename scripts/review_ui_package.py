@@ -12,7 +12,9 @@ import argparse
 import hashlib
 import io
 import json
+import os
 from pathlib import Path, PurePosixPath
+import stat
 import tarfile
 
 PACKAGE = "dev.devicebridge.ui"
@@ -29,6 +31,23 @@ ALLOWED_CONTROL_FILES = {"control", "md5sums"}
 FORBIDDEN_MAINTAINER_FILES = {
     "preinst", "postinst", "prerm", "postrm", "config", "triggers",
 }
+MAX_PACKAGE_SIZE = 64 * 1024 * 1024
+MAX_ARCHIVE_MEMBERS = 32
+MAX_MEMBER_SIZE = 32 * 1024 * 1024
+MAX_TOTAL_PAYLOAD_SIZE = 64 * 1024 * 1024
+
+
+def read_package(path: Path) -> bytes:
+    """Read one regular package under a fixed size limit; refuse symlinks/races."""
+    descriptor = os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0))
+    with os.fdopen(descriptor, "rb") as stream:
+        info = os.fstat(stream.fileno())
+        if not stat.S_ISREG(info.st_mode) or info.st_size > MAX_PACKAGE_SIZE:
+            raise ValueError(f"Candidate package must be a regular file no larger than {MAX_PACKAGE_SIZE} bytes")
+        blob = stream.read(MAX_PACKAGE_SIZE + 1)
+    if len(blob) > MAX_PACKAGE_SIZE or len(blob) != info.st_size:
+        raise ValueError("Candidate package changed while being read or exceeds the size limit")
+    return blob
 
 
 def _sha256(data: bytes) -> str:
@@ -41,6 +60,8 @@ def _parse_ar(blob: bytes) -> dict[str, bytes]:
     offset = 8
     members: dict[str, bytes] = {}
     while offset < len(blob):
+        if len(members) >= 3:
+            raise ValueError("Debian package contains more than three ar members")
         if len(blob) - offset < 60:
             raise ValueError("Truncated ar header.")
         header = blob[offset:offset + 60]
@@ -82,18 +103,29 @@ def _tar_regular_files(payload: bytes, *, control: bool) -> dict[str, bytes]:
     except tarfile.TarError as error:
         raise ValueError("Unsupported or invalid tar member compression.") from error
     with archive:
-        for member in archive.getmembers():
+        total_size = 0
+        for entry_number, member in enumerate(archive, start=1):
+            if entry_number > MAX_ARCHIVE_MEMBERS:
+                raise ValueError("Package archive has too many entries")
             name = _clean_tar_name(member.name)
             if member.isdir():
                 continue
             if not member.isfile():
                 raise ValueError(f"Non-regular archive entry rejected: {name}")
+            if member.size < 0 or member.size > MAX_MEMBER_SIZE:
+                raise ValueError(f"Package archive entry exceeds {MAX_MEMBER_SIZE} bytes: {name}")
+            total_size += member.size
+            if total_size > MAX_TOTAL_PAYLOAD_SIZE:
+                raise ValueError(f"Package archive payload exceeds {MAX_TOTAL_PAYLOAD_SIZE} bytes")
             if name in files:
                 raise ValueError(f"Duplicate archive entry: {name}")
             stream = archive.extractfile(member)
             if stream is None:
                 raise ValueError(f"Could not read archive entry: {name}")
-            files[name] = stream.read()
+            contents = stream.read(member.size + 1)
+            if len(contents) != member.size:
+                raise ValueError(f"Package archive entry length mismatch: {name}")
+            files[name] = contents
     if control:
         forbidden = sorted(FORBIDDEN_MAINTAINER_FILES.intersection(files))
         if forbidden:
@@ -128,6 +160,8 @@ def _parse_control(raw: bytes) -> dict[str, str]:
 
 def review_package_bytes(blob: bytes, *, expected_version: str,
                          expected_architecture: str = DEFAULT_ARCHITECTURE) -> dict:
+    if len(blob) > MAX_PACKAGE_SIZE:
+        raise ValueError(f"Candidate package exceeds {MAX_PACKAGE_SIZE} bytes")
     members = _parse_ar(blob)
     if members.get("debian-binary") != b"2.0\n":
         raise ValueError("Unsupported or missing debian-binary marker.")
@@ -179,7 +213,7 @@ def main() -> None:
     parser.add_argument("--output", type=Path)
     args = parser.parse_args()
 
-    blob = args.package.read_bytes()
+    blob = read_package(args.package)
     report = review_package_bytes(
         blob,
         expected_version=args.expected_version,

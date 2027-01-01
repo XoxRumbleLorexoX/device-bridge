@@ -7,7 +7,13 @@ import tempfile
 import unittest
 
 from scripts.prepare_ui_upgrade import prepare
-from scripts.review_ui_package import EXPECTED_PAYLOAD, review_package_bytes
+from scripts.review_ui_package import (
+    EXPECTED_PAYLOAD,
+    MAX_MEMBER_SIZE,
+    MAX_PACKAGE_SIZE,
+    review_package_bytes,
+)
+from scripts.ui_upgrade_template import MAX_BOUND_FILE_SIZE, read_bound_file
 
 CURRENT_VERSION = "0.1.0-2+debug"
 NEW_VERSION = "0.1.1-test"
@@ -70,7 +76,7 @@ def current_preflight(version=CURRENT_VERSION, *, omit=None):
             "sha256": hashlib.sha256(data).hexdigest(),
         })
     return {
-        "installed": False,
+        "installed": True,
         "packages": [{
             "file": "executor/packages/current.deb",
             "sha256": "a" * 64,
@@ -144,6 +150,38 @@ class PrepareUIUpgradeTests(unittest.TestCase):
         self.preflight.write_text(json.dumps(current_preflight(version="0.0.0")))
         with self.assertRaisesRegex(ValueError, "Current package version"):
             self.call_prepare()
+
+    def test_rejects_current_preflight_that_says_package_is_not_installed(self):
+        report = current_preflight()
+        report["installed"] = False
+        with self.assertRaisesRegex(ValueError, "explicitly confirm the package is installed"):
+            self.call_prepare(current_preflight_path=self._write_preflight(report))
+
+    def test_current_preflight_rejects_oversized_package_and_payload(self):
+        report = current_preflight()
+        report["packages"][0]["size"] = MAX_PACKAGE_SIZE + 1
+        with self.assertRaisesRegex(ValueError, "package size"):
+            self.call_prepare(current_preflight_path=self._write_preflight(report))
+
+        report = current_preflight()
+        report["packages"][0]["files"][0]["size"] = MAX_MEMBER_SIZE + 1
+        with self.assertRaisesRegex(ValueError, "payload hash/size"):
+            self.call_prepare(current_preflight_path=self._write_preflight(report))
+
+    def test_generated_installer_reader_enforces_bound_and_refuses_symlinks(self):
+        with self.assertRaisesRegex(RuntimeError, "oversized bound file"):
+            read_bound_file(self.package, "0" * 64, MAX_BOUND_FILE_SIZE + 1)
+
+        link = self.root / "candidate-link.deb"
+        link.symlink_to(self.package)
+        with self.assertRaises(OSError):
+            read_bound_file(link, hashlib.sha256(self.package.read_bytes()).hexdigest(),
+                            self.package.stat().st_size)
+
+    def _write_preflight(self, report):
+        path = self.root / "alternate-preflight.json"
+        path.write_text(json.dumps(report))
+        return path
 
     def test_refuses_same_version_and_existing_output(self):
         self.package.write_bytes(candidate_package(version=CURRENT_VERSION))

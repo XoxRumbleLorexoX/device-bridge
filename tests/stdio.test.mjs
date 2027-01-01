@@ -36,7 +36,14 @@ test('SIMULATED stdio SDK -> gateway -> real policy helper: session, Unicode, ve
     const text = 'Ž 中文 👩🏽‍💻';
     const inserted = await call('bridge_text_insert', { ...session, observation_id: fresh.observation_id, text, expected_text: text });
     assert.equal(inserted.structuredContent.data.status, 'verified');
+    assert.equal(inserted.structuredContent.data.precondition_text_absent, true);
     assert.equal(inserted.content[1].type, 'image');
+    const alreadyThere = (await call('bridge_observe', session)).structuredContent.data;
+    const duplicate = await call('bridge_text_insert', { ...session, observation_id: alreadyThere.observation_id, text, expected_text: text });
+    assert.equal(duplicate.structuredContent.error.code, 'PRECONDITION_NOT_MET', 'refuse an already-satisfied text expectation before dispatch');
+    const wrongCancel = await call('bridge_cancel', { session_id: randomUUID() });
+    assert.equal(wrongCancel.structuredContent.error.code, 'PERMISSION_DENIED');
+    assert.equal((await call('bridge_observe', session)).isError, false);
     assert.equal((await call('bridge_cancel', { session_id })).structuredContent.data.state, 'stopped');
     assert.equal((await call('bridge_observe', session)).structuredContent.error.code, 'PERMISSION_DENIED');
     policy.operators.test.revoked = true; save();

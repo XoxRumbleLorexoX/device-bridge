@@ -1,10 +1,16 @@
 import hashlib
+import gzip
 import io
 import tarfile
 import unittest
 
 from scripts.review_ui_package import (
     EXPECTED_PAYLOAD,
+    MAX_ARCHIVE_MEMBERS,
+    MAX_MEMBER_SIZE,
+    MAX_PACKAGE_SIZE,
+    _tar_regular_files,
+    read_package,
     review_package_bytes,
 )
 
@@ -81,6 +87,43 @@ def package_bytes(*, control_extra=None, payload_extra=None, symlink=None,
 
 
 class UIPackageReviewTests(unittest.TestCase):
+    def test_bounded_reader_refuses_oversized_candidate_before_loading_it(self):
+        import tempfile
+        from pathlib import Path
+
+        with tempfile.TemporaryDirectory() as directory:
+            package = Path(directory) / "oversized.deb"
+            with package.open("wb") as stream:
+                stream.truncate(MAX_PACKAGE_SIZE + 1)
+            with self.assertRaisesRegex(ValueError, "regular file no larger"):
+                read_package(package)
+
+    def test_rejects_declared_tar_entry_size_before_decompression(self):
+        member = tarfile.TarInfo("control")
+        member.size = MAX_MEMBER_SIZE + 1
+        member.mode = 0o644
+        member.mtime = 0
+        payload = gzip.compress(member.tobuf() + b"\0" * 1024)
+        with self.assertRaisesRegex(ValueError, "entry exceeds"):
+            _tar_regular_files(payload, control=True)
+
+    def test_rejects_excess_tar_entries_incrementally(self):
+        out = io.BytesIO()
+        with tarfile.open(fileobj=out, mode="w:gz") as archive:
+            for index in range(MAX_ARCHIVE_MEMBERS + 1):
+                member = tarfile.TarInfo(f"dir-{index}")
+                member.type = tarfile.DIRTYPE
+                member.mode = 0o755
+                member.mtime = 0
+                archive.addfile(member)
+        with self.assertRaisesRegex(ValueError, "too many entries"):
+            _tar_regular_files(out.getvalue(), control=True)
+
+    def test_rejects_extra_ar_members(self):
+        blob = package_bytes() + ar_member("extra", b"unexpected")
+        with self.assertRaisesRegex(ValueError, "more than three"):
+            review_package_bytes(blob, expected_version=VERSION)
+
     def test_valid_packaged_payload_generates_hash_manifest(self):
         blob = package_bytes()
         report = review_package_bytes(blob, expected_version=VERSION)
