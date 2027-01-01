@@ -57,15 +57,28 @@ class UnixUI:
         remaining = deadline - time.time()
         if remaining <= 0:
             fail('DEADLINE_EXCEEDED', 'executor', 'Refresh observation and create a new request.')
+        # A socket timeout applies separately to each recv. Without an absolute
+        # budget a peer sending one byte at a time can keep this request alive
+        # long after its deadline. Use one monotonic budget for the full exchange.
+        end = time.monotonic() + min(remaining, 12)
+
+        def enforce_budget(conn):
+            left = end - time.monotonic()
+            if left <= 0:
+                raise TimeoutError('UI exchange deadline exceeded')
+            conn.settimeout(left)
+
         try:
             with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as conn:
-                conn.settimeout(min(remaining, 12))
+                enforce_budget(conn)
                 conn.connect(self.path)
                 payload = json.dumps(request, separators=(',', ':')).encode()
+                enforce_budget(conn)
                 conn.sendall(struct.pack('!I', len(payload)) + payload)
                 def exact(size):
                     data = bytearray()
                     while len(data) < size:
+                        enforce_budget(conn)
                         part = conn.recv(size - len(data))
                         if not part:
                             raise OSError('closed')
@@ -75,6 +88,7 @@ class UnixUI:
                 if size > UI_LIMIT or size == 0:
                     raise OSError('invalid response')
                 result = json.loads(exact(size))
+                enforce_budget(conn)
                 if not isinstance(result, dict):
                     raise OSError('invalid response')
                 if result.get('error'):
@@ -183,20 +197,39 @@ class Helper:
     def observe_ui(self, req):
         data = self.ui.call(self.ui_envelope(req, op='observe'), req['deadline'])
         required = {'epoch', 'app', 'pid', 'locked', 'screen', 'elements', 'consistent', 'captured_at'}
-        if not required.issubset(data) or data['app'] != FIXTURE:
+        if not isinstance(data, dict) or not required.issubset(data) or data['app'] != FIXTURE:
             fail('PERMISSION_DENIED', 'observation', 'Open the benign fixture locally or use its explicitly granted launch action.')
         if data['locked'] is not False:
             fail('DEVICE_LOCKED', 'observation', 'Unlock the device locally; unknown lock state also blocks control.')
-        if not data['consistent']:
+        if data['consistent'] is not True:
             fail('STALE_OBSERVATION', 'observation', 'Capture again after the foreground and orientation stabilize.')
+        screen = data['screen']
+        if (not isinstance(data['epoch'], str) or not data['epoch']
+                or type(data['pid']) is not int or data['pid'] <= 0
+                or not number(data['captured_at']) or data['captured_at'] <= 0
+                or not isinstance(screen, dict)
+                or not number(screen.get('width')) or screen['width'] <= 0
+                or not number(screen.get('height')) or screen['height'] <= 0):
+            fail('RECOVERY_REQUIRED', 'observation', 'UI state or screen geometry is invalid; do not send input.')
         if not isinstance(data['elements'], list) or len(data['elements']) > 256:
             fail('RECOVERY_REQUIRED', 'observation', 'Inspect the AX payload on a disposable fixture device.')
+        mode = data.get('observation_mode')
+        if mode == 'full':
+            if data.get('ax_status') != 'available' or not all(isinstance(element, dict) for element in data['elements']):
+                fail('RECOVERY_REQUIRED', 'observation', 'Inspect the invalid accessibility payload before using UI input.')
+        elif mode == 'state_only':
+            if (data.get('ax_status') not in {'timeout', 'unavailable', 'empty', 'invalid_payload'}
+                    or data['elements'] or data.get('screenshot_status') != 'skipped' or 'image' in data):
+                fail('RECOVERY_REQUIRED', 'observation', 'Degraded observation must contain no accessibility targets or image.')
+        else:
+            fail('RECOVERY_REQUIRED', 'observation', 'Unknown accessibility mode; inspect the UI adapter before controlling it.')
         return data
 
     def save_observation(self, req, data):
         observation_id = str(uuid.uuid4())
         # Persist only state, a tree digest and geometry. No screen text or screenshot.
         stored = dict(self.stable(data), observation_id=observation_id,
+                      observation_mode=data['observation_mode'],
                       elements_hash=digest(data['elements']), targets=[])
         response = json.loads(json.dumps(data))
         response['observation_id'] = observation_id
@@ -227,10 +260,18 @@ class Helper:
             row = self.db.execute('SELECT result FROM requests WHERE id=? AND principal=?', (req.get('lookup_id', ''), req['principal'])).fetchone()
             return {'record': json.loads(row[0]) if row and row[0] else {'status': 'OUTCOME_UNKNOWN'}}
         if method == 'cancel':
-            changed = self.db.execute('UPDATE sessions SET active=0 WHERE id=? AND principal=? AND active=1', (req.get('session_id', ''), req['principal'])).rowcount
+            # Never acknowledge cancellation of a session this operator does not
+            # own: a wrong ID must not be mistaken for stopping a live lease.
+            session_id = req.get('session_id', '')
+            if not isinstance(session_id, str):
+                fail('INVALID_ARGUMENT', 'session', 'Supply the session ID returned when the session was opened.')
+            row = self.db.execute('SELECT principal,active FROM sessions WHERE id=?', (session_id,)).fetchone()
+            if not row or row[0] != req['principal']:
+                fail('PERMISSION_DENIED', 'session', 'Verify the session ID and operator before relying on cancellation.')
+            changed = self.db.execute('UPDATE sessions SET active=0 WHERE id=? AND principal=? AND active=1', (session_id, req['principal'])).rowcount
             if changed:
                 self.publish_control({'enabled': False})
-            self.db.execute('DELETE FROM observations WHERE session_id=?', (req.get('session_id', ''),))
+            self.db.execute('DELETE FROM observations WHERE session_id=?', (session_id,))
             self.db.commit()
             return {'state': 'stopped', 'held_contacts': 'none: only completed tap transactions are exposed', 'in_flight': 'An already dispatched atomic event cannot be recalled.'}
         self.check_running()
@@ -261,19 +302,32 @@ class Helper:
         allowed_keys = {'launch': {'kind'}, 'tap_element': {'kind', 'ref'}, 'insert_text': {'kind', 'text'}}[kind]
         if set(action) != allowed_keys:
             fail('INVALID_ARGUMENT', 'action', 'Use the exact typed action schema; no hidden submission or shell arguments.')
+        expected_text = req.get('expected_text')
+        if kind == 'launch' and expected_text is not None:
+            fail('INVALID_ARGUMENT', 'action', 'Launch verification uses fixture foreground state, not an AX text postcondition.')
         if kind == 'insert_text':
             value = action['text']
             if not isinstance(value, str) or not value or len(value.encode('utf-16-le')) // 2 > 64 or any(ord(c) < 32 or ord(c) == 127 for c in value):
                 fail('INVALID_ARGUMENT', 'text', 'Use 1–64 UTF-16 units without control characters; insertion never submits.')
         before = None
+        precondition_text_absent = None
         if kind != 'launch':
             row = self.db.execute('SELECT payload FROM observations WHERE id=? AND session_id=? AND expires>?', (req.get('observation_id', ''), req['session_id'], time.time())).fetchone()
             if not row:
                 fail('STALE_OBSERVATION', 'precondition', 'Capture a fresh observation in this session.')
             before = json.loads(row[0])
             fresh = self.observe_ui(req)
+            if before.get('observation_mode') != 'full' or fresh['observation_mode'] != 'full':
+                fail('STALE_OBSERVATION', 'precondition', 'Accessibility data is unavailable; capture a full observation before fixture input.')
             if self.stable(before) != self.stable(fresh) or before['elements_hash'] != digest(fresh['elements']):
                 fail('STALE_OBSERVATION', 'precondition', 'App, process, orientation, or elements changed; observe again.')
+            if isinstance(expected_text, str):
+                # An AX string already on screen cannot prove that this action
+                # changed anything. Reject before sending input, so the owner
+                # cannot accidentally repeat a text insertion as a "verification".
+                precondition_text_absent = not any(e.get('text') == expected_text for e in fresh['elements'])
+                if not precondition_text_absent:
+                    fail('PRECONDITION_NOT_MET', 'postcondition', 'Expected AX text is already visible; choose a fresh postcondition before sending input.')
             if kind == 'tap_element':
                 matches = [e for e in before['targets'] if e.get('ref') == action.get('ref')]
                 if len(matches) != 1 or not matches[0].get('clickable'):
@@ -305,13 +359,15 @@ class Helper:
             if executed.get('status') not in {'executed', 'dispatched'}:
                 raise OSError('unconfirmed execution')
             after = self.observe_ui(req)
-            expected_text = req.get('expected_text')
             verified = kind == 'launch' and after['app'] == FIXTURE
             if isinstance(expected_text, str):
-                verified = any(e.get('text') == expected_text for e in after['elements'])
+                verified = precondition_text_absent and any(e.get('text') == expected_text for e in after['elements'])
             observation = self.save_observation(req, after)
-            return {'status': 'verified' if verified else executed['status'], 'before_observation_id': before.get('observation_id') if before else None,
-                    'after': observation, 'evidence': 'Exact AX text postcondition matched.' if verified and expected_text is not None else 'Foreground fixture observed.' if verified else 'Dispatch acknowledged and new observation captured; semantic outcome unverified.'}
+            result = {'status': 'verified' if verified else executed['status'], 'before_observation_id': before.get('observation_id') if before else None,
+                      'after': observation, 'evidence': 'New exact AX text postcondition matched.' if verified and expected_text is not None else 'Foreground fixture observed.' if verified else 'Dispatch acknowledged and new observation captured; semantic outcome unverified.'}
+            if isinstance(expected_text, str):
+                result['precondition_text_absent'] = precondition_text_absent
+            return result
         except (BridgeError, OSError, sqlite3.Error, ValueError, TypeError):
             self.publish_control({'enabled': False})
             self.db.execute('UPDATE sessions SET active=0 WHERE id=?', (req['session_id'],))
@@ -337,8 +393,8 @@ class Helper:
                 uuid.UUID(req['request_id'])
             except ValueError:
                 fail('INVALID_ARGUMENT', 'validation', 'Use a UUID request ID.')
-            if req.get('expected_text') is not None and (not isinstance(req['expected_text'], str) or len(req['expected_text']) > 256):
-                fail('INVALID_ARGUMENT', 'validation', 'Use a bounded text postcondition.')
+            if req.get('expected_text') is not None and (not isinstance(req['expected_text'], str) or not req['expected_text'].strip() or len(req['expected_text']) > 256):
+                fail('INVALID_ARGUMENT', 'validation', 'Use a nonempty, bounded text postcondition.')
             if not number(req.get('deadline')) or not time.time() < req['deadline'] <= time.time() + 30:
                 fail('DEADLINE_EXCEEDED', 'validation', 'Send a deadline within the next 30 seconds; old mutations are never replayed.')
             # Reject rather than queue. Cancellation can always invalidate future work.

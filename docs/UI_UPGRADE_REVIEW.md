@@ -67,7 +67,7 @@ Bind the candidate review to the exact current package evidence:
 python3 scripts/prepare_ui_upgrade.py \
   --review build/ui-package-review.json \
   --package build/dev.devicebridge.ui_VERSION_iphoneos-arm64.deb \
-  --current-preflight evidence/package-preflight.json \
+  --current-preflight build/current-package-preflight.json \
   --expected-current-version 0.1.0-2+debug \
   --expected-version VERSION \
   --output build/owner-ui-upgrade.py \
@@ -76,7 +76,10 @@ python3 scripts/prepare_ui_upgrade.py \
 
 The generator re-parses the candidate package rather than trusting the JSON alone.
 It also requires the current preflight to describe exactly one Device Bridge UI
-package with the restricted six-file payload. The generated installer embeds both
+package with the restricted six-file payload and an explicit `"installed": true`
+state. Historical inventory `evidence/package-preflight.json` says
+`"installed": false` and is **not** suitable as current installed-package evidence.
+The generated installer embeds both
 the old and new package/file hashes and is written as a new file only.
 
 Record the generated installer SHA-256 together with the candidate package SHA-256,

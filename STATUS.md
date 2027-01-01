@@ -1,3 +1,473 @@
+# Status — 2026-10-10 (DB-23 validate native UI state before input)
+
+## DB-23 reject malformed native state and partial accessibility results (Mac host only)
+
+Device Bridge's Python helper now requires a valid foreground observation before
+it saves any input-authorizing state: a real nonempty epoch, positive integer
+PID, finite positive timestamp, strictly true consistency, and finite positive
+screen width/height. Invalid or missing state is refused with
+`RECOVERY_REQUIRED`. During the pre-input refresh, a malformed state also
+prevents tap and Unicode input. The Objective-C executor explicitly treats an
+AX callback carrying both a partial payload and an error as `state_only`,
+without actionable elements or screenshot, instead of trusting partial AX.
+
+Mac-side regressions: **122/122 Node PASS**, **134/134 permitted Python PASS**
+(the previously restricted `tests/test_transport.py` was not opened or run),
+and nested `npm run check` plus `git diff --check` PASS. Parent AI-JB:
+**39/39 Node PASS**, `npm run check` and `git diff --check` PASS. Python emitted
+one nonfatal SQLite `ResourceWarning`. New native Objective-C behavior is
+source-reviewed and statically asserted but **not compiled or run on iOS**.
+
+Fresh offline, **not executed/installed** owner-helper setup v6:
+`build/owner-helper-setup-DB23-20261010/owner-helper-setup-v6.py`, SHA-256
+`7ff673e4e4729ac0491105ef29effcac6d1b20a7f512322939d275477789355e`.
+The adjacent review confirms byte-for-byte match to current helper/template,
+`device_installed: false`, `device_tested: false`. Previous v5 is **stale and
+must not be deployed**. v6 is not the missing native UI `.deb`.
+
+No phone/SSH/USB access, native package build/install, owner grant, input, STOP,
+commit or push. **Gate B OPEN; C/D gated; goal ACTIVE / INCOMPLETE.** Next:
+owner-build and review native `0.1.1` package/checksums and obtain a truthful
+current installed-package report. Real fixture input and STOP/recovery require
+separate device authorization and observed hardware evidence.
+
+---
+
+## DB-22 enforce full accessibility observations before fixture input (Mac host only)
+
+The helper validates the accessibility mode of every UI observation. `full`
+requires available AX information; degraded `state_only` is accepted only as an
+empty, screenshot-free, explicitly failed AX query. Unknown or contradictory
+payloads are refused. Both the stored prior observation and fresh pre-action
+observation **must** be `full` before any fixture tap or Unicode insertion.
+If accessibility degrades, the helper returns `STALE_OBSERVATION` without
+dispatching input. The Mac transport also rejects forged degraded observations
+containing AX elements or image fields. A properly formed state-only observation
+can still establish fixture foreground state after an authorised launch.
+
+Verified locally: **122/122 Node tests** and **131/131 permitted Python tests**
+(`tests/test_transport.py` excluded under the existing restriction), Device
+Bridge `npm run check` and `git diff --check` PASS; parent AI-JB **39/39 Node
+tests**, `npm run check` and `git diff --check` PASS. Some Python tests emitted
+nonfatal unclosed-SQLite `ResourceWarning`s; no failing tests were observed.
+Refreshed **offline, not-executed** recovery-helper setup v5 at
+`build/owner-helper-setup-DB22-20261010/owner-helper-setup-v5.py`, SHA-256
+`4a66001e5f092140fe86b5e843c2fa659afcaf4db78364d82e0f6f64064b857d`;
+the adjacent review reports exact current-source match, `device_installed: false`,
+`device_tested: false`. The old v4 is **stale; do not deploy it**. This v5 is
+**not** the missing native UI `.deb` and is not approval for privileged setup.
+
+No live phone, SSH/USB, grants, native build or deployment, device STOP,
+commit or push. **Gate B OPEN; C/D gated.** Next obtain the owner-built exact
+native `0.1.1` package/review/checksum trio and a fresh truthful installed-state
+report, then seek separate approval for supervised real-device fixture and
+STOP/revoke/recovery trials. **Overall goal ACTIVE / INCOMPLETE.**
+
+---
+
+# Earlier status — 2026-10-10 (DB-21 robust text-baseline acknowledgement and fresh host handoff)
+
+## DB-21 fail closed on contradictory input acknowledgements (Mac host only)
+
+For fixture tap/typing requests with `expected_text`, the Mac now requires
+`precondition_text_absent: true` for **every** successful action reply, even if
+the helper merely says `dispatched` or `executed`. `false` contradicts the
+helper's no-input precondition and must not confirm a sent action. Invalid
+responses become `OUTCOME_UNKNOWN` with an independent cancel attempt and no
+replay. The helper also refuses empty/whitespace-only expected text before
+input. Regression coverage includes the rejected reply and the cancel path.
+
+Offline host setup v4 regenerated from **current helper source** and byte-wise
+reviewed (not executed):
+`build/owner-helper-setup-DB21-20261010/owner-helper-setup-v4.py`, SHA-256
+`4bc6d44e9520c2142e04fb53a6a782e063244b4f34249fe27758dab482fe318a`.
+The adjacent `owner-helper-setup-v4-review.json` reports matching current
+source and `device_installed: false`, `device_tested: false`. Obsolete v3 is
+independently rejected as stale. Any future change to embedded inputs makes
+v4 stale; no candidate is approved for privileged execution by this review.
+
+Host checks: focused **24 Node + 31 Python helper + 6 setup PASS**; full
+**121 Node + 128 permitted Python PASS** (the previously restricted
+`tests/test_transport.py` was not run); Device Bridge `npm run check` and
+`git diff --check` **PASS**; parent AI-JB **39 Node PASS** and `npm run check`
+**PASS**. No SSH/USB/iPhone, native build/install, owner grant, device STOP,
+commit or push. Gate **B OPEN** (requires exact owner-built UI package trio,
+installed-state report and separately approved physical acceptance), C/D gated.
+
+---
+
+# Earlier status — 2026-10-10 (DB-20 reject already-satisfied text expectations)
+
+## DB-20 check before and after text-expected input (Mac host only)
+
+The helper now refuses a fixture tap or text insertion with `expected_text`
+when that exact AX text is **already present before input**. It returns
+`PRECONDITION_NOT_MET` without sending the action. For permitted text-expected
+actions, it marks the successful pre-action check with
+`precondition_text_absent: true` and only reports `verified` when the exact
+text is visible in the post-action observation. A launch cannot specify
+`expected_text`: launch verification uses fixture foreground evidence.
+The Mac transport refuses missing, non-boolean or false baseline evidence on
+claims of verified text output, and requires the new matching evidence string.
+Plain input acknowledgements remain unverified; uncertainty preserves cancel
+and no-replay behavior.
+
+Verified in host tests: targeted Node transport/stdio **23/23 PASS** and Python
+helper **30/30 PASS**; full Device Bridge **120/120 Node + 132/132 Python PASS**,
+`npm run check` and `git diff --check` **PASS**. Parent AI-JB **39/39 Node
+PASS** and `npm run check` **PASS**. No device/SSH/USB interaction, native build,
+installation, policy grant, STOP command, commit or push occurred. These are
+helper-reported AX transitions, not independent physical-device proof.
+Owner-helper setup v3 is stale. **Gate B OPEN; C/D gated.** Next obtain the
+exact owner-built `0.1.1` package, review JSON, SHA-256 sums and a fresh,
+truthful `installed: true` report; separately approve supervised physical
+fixture/STOP/recovery validation.
+
+---
+
+# Earlier status — 2026-10-10 (DB-19 verify action postconditions against observations)
+
+## DB-19 distinguish sent input from observed result (Mac host only)
+
+The Mac no longer accepts `verified` merely because an action response contains
+an observation and some evidence text. A `verified` fixture **launch** must carry
+the expected foreground evidence. A `verified` **tap/text insertion** must have
+the caller's exact `expected_text` in the returned AX elements, with the
+matching postcondition evidence. Without such proof, the helper's legitimate
+`executed`/`dispatched` acknowledgement stays **unverified**; a false `verified`
+reply instead becomes `OUTCOME_UNKNOWN`, triggers the existing independent
+session cancellation and never replays the action.
+
+Verified on Mac: focused transport + simulated stdio **23/23 PASS**; full
+Device Bridge **120/120 Node + 129/129 Python PASS** and `npm run check`
+**PASS**; AI-JB parent **39/39 Node PASS**, `npm run check` **PASS**.
+No iPhone access, native build, owner-grant change, installation or Git push.
+This compares helper-supplied evidence; it is not independent hardware
+attestation. Retained helper setup v3 remains outdated. **Gate B OPEN**;
+C/D gated. Next: inspect the exact owner-built `0.1.1` package/hashes and a
+fresh truthful installed-state report, then separately authorize physical
+fixture and STOP/recovery verification.
+
+---
+
+# Earlier status — 2026-10-10 (DB-18 method-specific SSH reply validation)
+
+## DB-18 require credible per-command helper results (Mac host only)
+
+The Mac bridge now checks the **contents** of a successful helper reply for
+each operation: capability listing, helper status, session lease, fixture-only
+observation, action evidence bound to its prior observation, cancellation STOP,
+and durable outcome lookup. A generic `{"status":"ok","data":{}}` cannot
+claim that an iPhone action or STOP completed. Recalled journal entries also
+must match the requested lookup ID when available; typed error records are
+validated, and stored action results need no privacy-removed screenshot.
+
+Malformed read results are reported as `DEVICE_OFFLINE`; a malformed action
+result becomes `OUTCOME_UNKNOWN`, attempts independent session cancellation,
+and is **never replayed**. The real Python helper's simulated stdio path now
+passes through this same Mac reply validator.
+
+Verified on host: focused **21/21** transport + stdio checks; full Device Bridge
+**118/118 Node, 129/129 Python PASS**; Device Bridge and parent
+`npm run check` **PASS**; parent **39/39 Node PASS**; nested `git diff --check`
+**PASS**. No SSH/USB/phone contact, native build/install, grant or Git
+commit/push. This is not iOS 16.2 hardware evidence. Owner-helper setup v3 is
+outdated and must not be deployed. **Gate B OPEN**, C/D gated.
+
+Next: review the owner-built `dev.devicebridge.ui_0.1.1_iphoneos-arm64.deb`,
+`candidate-review.json`, `CANDIDATE_SHA256SUMS`, and a fresh truthful
+`installed: true` current-package report. Physical fixture/STOP/recovery
+tests need separate explicit owner authorization.
+
+---
+
+# Earlier status — 2026-10-10 (DB-17 strict SSH reply validation)
+
+## DB-17 reject incomplete helper replies as successful actions (host only)
+
+The Mac-side SSH bridge now validates the complete identity-bound helper reply,
+requiring a non-array data object for success or a bounded typed error for denial.
+Missing `data`, malformed errors, mixed success/error envelopes and incorrect
+identities are rejected. A rejected observation reports `DEVICE_OFFLINE`;
+a rejected action remains `OUTCOME_UNKNOWN`, attempts one independent session
+cancellation and is **never replayed**. Valid typed helper denials remain visible.
+This guards against false confirmation from damaged/fractured replies; it does not
+verify what happened on the phone.
+
+Added three process-simulation/validator regressions. Focused transport suite
+**15/15 PASS**; full Device Bridge `npm test` (Node + **129 Python**) **PASS**;
+Device Bridge and parent `npm run check` **PASS**; parent **39/39 tests PASS**.
+No hardware, SSH connection, build, deployment or owner policy change occurred.
+Device Bridge Gate B stays **OPEN**: latest owner-built `0.1.1` candidate trio,
+truthful current-installed inventory and explicitly approved physical
+observe/tap/Unicode/cancel/STOP/revoke/recovery tests are still outstanding.
+Older owner-helper v3 remains stale and must not be deployed.
+
+---
+
+# Earlier status — 2026-10-09 (DB-15 current-source owner setup review)
+
+## DB-16 handle broken SSH output streams without crashing the gateway (host only)
+
+The gateway now listens for errors on both SSH stdout and stderr pipes. A pipe
+failure terminates the affected host SSH exchange with a bounded transport
+failure rather than an uncaught Node stream error that could terminate the
+gateway process. Read-only observations return `DEVICE_OFFLINE`; an attempted
+mutation remains `OUTCOME_UNKNOWN`, initiates the existing independent session
+cancellation, and is never automatically replayed. SSH diagnostic content stays
+discarded instead of being passed to the agent.
+
+Two new simulated process regressions cover broken stdout during observation
+and broken stderr during mutation with an acknowledged cancellation. Focused
+transport tests **12/12 PASS**; full Device Bridge host tests **110 Node + 129
+Python PASS**, `npm run check` **PASS**, and `git diff --check` **PASS**.
+Parent AI-JB `npm run check` and **39/39 tests PASS**. No live SSH exchange,
+iPhone access, grant, package change or installation was performed. This
+hardening does not establish the missing Device Bridge Gate B physical evidence.
+The previously staged owner-helper setup v3 is still stale after helper source
+changes; do not deploy it.
+
+## DB-15 prepare and verify fresh owner helper candidate (host only)
+
+The staged v2 owner setup embeds older `helper.py` source and cannot be used for
+new deployment. We added a source-exact reviewer to
+`scripts/prepare_helper_setup.py`: it deterministically recreates the setup
+script from the **current** helper, owner, LICENSE and installer template, then
+checks the candidate bytes without importing or executing them. It refuses
+symlinks, non-regular or oversized inputs and detects any stale or tampered
+candidate. Output/report files are never overwritten. Six new regressions pass;
+both setup scripts are included in `npm run check` syntax compilation.
+
+Fresh, Git-ignored, Mac-only artifact:
+`build/owner-helper-setup-DB15-20261009/owner-helper-setup-v3.py`, SHA-256
+`c15137b2939a998d8dd50745f0db2757fa34bd24f56e4a6a8e417ae7a5f5415a`;
+its offline `owner-helper-setup-v3-review.json` reports
+`verified_against_current_host_source_not_installed` and binds all four inputs.
+No device or live helper was queried, and v3 is **not installed or approved for
+execution**. Edits to embedded inputs after this snapshot require regeneration.
+
+Verification: focused tests **6/6 PASS**, full Device Bridge **108 Node + 129
+Python PASS**, Device Bridge `npm run check` **PASS**; root AI-JB **31/31
+PASS** and `npm run check` **PASS**. These are host-only results. Separate
+physical Gate B is still OPEN: reviewed device-built UI `0.1.1` candidate trio,
+truthful `installed: true` current-package preflight and owner-approved fixture,
+cancel/STOP/revoke/recovery evidence remain missing. No stage/commit/push,
+deployment, SSH, phone control or device privilege change.
+
+## DB-14 reject false session cancellation success
+
+The helper previously acknowledged `stopped` even for a nonexistent or
+other-principal session. That could mislead the gateway after an uncertain UI
+action. Now it validates session ownership before changing or acknowledging
+session state. Cancelling an already-stopped owned session remains idempotent
+without disabling a newer active session. A simulated SDK request with the wrong
+session ID now fails and leaves the real session usable. The gateway's transport
+tests also require failed cancellation to remain `OUTCOME_UNKNOWN`.
+
+The owner setup check previously expected cancellation of a fabricated session
+to succeed despite issuing no grant. It now confirms rejection, while still
+testing independent STOP, credential revocation and the final disabled lease.
+The previously staged owner-helper setup v2 contains older embedded source;
+its published hash is historical and must not be used for a new deployment.
+Any device setup requires a newly generated, independently reviewed artifact.
+Host verification: **108 Node + 123 Python PASS** (`npm test`); `npm run check`
+and `git diff --check` **PASS**. Root AI-JB tests: **31/31 PASS** and
+`npm run check` **PASS**. Tests use simulations/local files only; no device
+operation was performed. Gate B is still OPEN pending exact owner candidate
+and fresh `installed: true` current-package evidence, then separately approved
+physical tests. No commit, push, installation or phone contact.
+
+## DB-13 physical-test pack now checks the actual source contents
+
+The final host-only pack generator now performs the full source-archive check
+already used at handoff: safe tar paths/types/metadata and size caps, complete
+inner SHA-256 coverage, matching candidate version and the current reviewed
+upstream pins. It refuses a bundle whose outer checksum was simply recomputed
+after its contents changed. Source and candidate sidecars require flat names,
+no symlink, and at most 4 KiB. The resulting pack records
+`source_bundle.validation: verified_offline` and the number of source files.
+
+Focused pack **11/11 PASS**, handoff **18/18 PASS**; full Device Bridge **107
+Node + 120 Python PASS** and `npm run check` **PASS**. The retained successful
+source archive was rechecked at SHA-256
+`d92fd8cb2fb92ee5e5dd2fdfd168b546311da00de496b2f00634304b19eb7038`
+(56 files), and the separate host-built candidate still verifies at
+`55135b394a56e8de8a450d973ad00861a26537990ed54f4c39a66ecf66b5eff7`.
+The offline report remains `awaiting_owner_candidate`; no phone contact, owner
+build, installation, STOP/recovery test or Gate-B acceptance occurred.
+
+## DB-10 optional host-candidate visibility
+
+`scripts/handoff_preflight.py --host-candidate-dir` can now inspect the separately
+retained Mac-built candidate trio. It verifies package/review sidecars and package
+contents, but reports `host_built_and_reviewed_not_owner_candidate`; overall
+handoff remains `awaiting_owner_candidate`, with native build, installation and
+Gate B unverified. The real isolated host candidate currently verifies at SHA-256
+`55135b394a56e8de8a450d973ad00861a26537990ed54f4c39a66ecf66b5eff7`. No phone was
+contacted and no install/activation occurred.
+
+Focused handoff tests **16/16 PASS**; full Device Bridge suite **107 Node + 112
+Python PASS**; `npm run check` passes. Next required input remains the owner's
+package-only device build plus a fresh current-package preflight.
+
+## DB-11 reject redirected handoff roots
+
+The offline handoff rejects a symlink supplied as either `incoming/` or the
+optional host-candidate directory, and rejects an existing non-directory path.
+This closes the root-directory case in addition to the existing per-file symlink,
+sidecar, package and review checks. Added regression cases for both roots.
+
+Focused handoff tests **18/18 PASS**; full Device Bridge suite **107 Node + 114
+Python PASS**; `npm run check` passes. The real source and host candidate still
+verify offline; the result remains `awaiting_owner_candidate`, with no device
+contact or hardware gate advancement.
+
+The upgrade generator and handoff now require `installed: true` in the current
+package preflight. The checked-in `evidence/package-preflight.json` explicitly
+reports `installed: false`; rerunning candidate handoff with that evidence now
+fails closed instead of claiming readiness. Updated physical-test and upgrade
+instructions to require a fresh, separately collected current-state report.
+
+In this heartbeat, the exact retained 56-file CI source artifact also compiled
+on the Mac using local Theos commit `16362d3aa83a0acd56df4493d575d34306d42478`,
+iPhoneOS SDK 26.2 and minimum deployment target 15.0. The UI tweak linked as a
+universal arm64/arm64e library, the arm64 fixture compiled/linked, and a FINALPACKAGE
+0.1.1 `.deb` was independently reviewed. Package SHA-256:
+`55135b394a56e8de8a450d973ad00861a26537990ed54f4c39a66ecf66b5eff7`. The candidate
+trio and `BUILD_EVIDENCE.json` are retained in ignored
+`build/host-build-20261009-DeviceBridgeUI-0.1.1/`, not `incoming/`.
+
+Verification: Device Bridge full suite **107 Node + 103 Python tests passed** and
+`npm run check` passed. Isolated host candidate preflight reports
+`awaiting_current_preflight`; checked-in historical preflight is rejected. This is
+not an iOS 16.2 runtime/device build or accepted owner candidate. No install,
+activation, phone contact, pairing, grant or UI input occurred.
+
+**Next:** owner obtains a current truthful installed-package report with
+`installed: true`; then review the isolated host build's different SDK provenance
+and prepare a pack only against accepted exact candidate/current hashes.
+
+## DB-08 owner-local current-package evidence
+
+Added `scripts/capture_current_package_preflight.py` as an optional read-only
+owner-run checker. It compares package-manager status/version/architecture, the
+owner-retained `.deb`, and all six installed files, then emits the
+`installed: true` report required by DB-07. It does not install, modify or
+activate anything. Six unit tests exercise success and fail-closed cases against
+mocked commands and temporary files only. See `docs/PHYSICAL_TEST.md` for the
+owner-controlled procedure. No phone was accessed; the report and Gate B remain
+pending owner evidence.
+
+## DB-09 no-follow installed-file traversal
+
+Hardened the owner-local report checker: it now opens the fixed payload path one
+directory at a time using directory file descriptors and `O_NOFOLLOW`, then
+checks the final file through its opened descriptor. This rejects symlinks in
+parent directories as well as the final component. Regression coverage proves
+that a symlink redirect to an outside tree with matching bytes is rejected.
+Focused checker tests **7/7 PASS**; full Device Bridge suite **107 Node + 110
+Python PASS**; `npm run check` passes. All tests used local fixtures; no phone
+was accessed. Owner-generated installed-state evidence and physical Gate B are
+still open.
+
+---
+
+# Earlier status — 2026-10-09 (DB-05 bounded owner upgrade inputs)
+
+The generated owner upgrade now applies a 64 MiB limit to previous/candidate
+package reads, opens staged and installed files without following final-component
+symlinks, and checks file type, owner/mode when applicable, exact size and SHA-256
+using the opened descriptor. The current-package report parser rejects package
+records above the same package/file/aggregate limits used by the candidate
+reviewer and requires lowercase hexadecimal hashes. Added tests for oversized
+current reports and bounded no-follow reads; installer execution was not performed.
+
+Verification: latest complete suite **107 Node + 101 Python tests passed**;
+`npm run check` passed. The retained source artifact verifies, while handoff still
+reports **`awaiting_owner_candidate`**. No current-package evidence, candidate
+package, install, activation or device acceptance was added.
+
+**Next:** owner returns the package-only candidate trio; host then checks it and
+the independently gathered current-package preflight before generating the pack.
+
+---
+
+# Earlier status — 2026-10-09 (DB-04 bounded candidate review)
+
+Host-side UI candidate review now rejects `.deb` files above 64 MiB, symlinks and
+non-regular files; it caps each compressed tar archive at 32 entries, each file
+at 32 MiB, and unpacked total at 64 MiB. The Debian ar container is limited to its
+exact three expected members. Declared member sizes are checked before reading.
+The handoff rechecks candidate bytes against the sidecar after reading and caps
+`candidate-review.json` at 1 MiB. Added oversized package/member/count fixtures.
+
+Verification: full local suite **107 Node + 99 Python tests passed** and
+`npm run check` passed. Existing incoming source artifact still verifies against
+its outer/inner hashes and all 56 source files, but preflight remains
+**`awaiting_owner_candidate`**. No candidate `.deb`, review JSON or candidate
+sidecar is present. Gate B remains `not_verified`; no device action occurred.
+
+**Next:** owner builds the exact `0.1.1` package using the documented mobile,
+package-only path and returns all three outputs. Then rerun preflight and obtain
+current-package evidence before preparing the physical-test pack.
+
+---
+
+# Earlier status — 2026-10-09 (DB-02 host-only artifact verification)
+
+Successful `main` CI run `36532512796` (2026-09-29) was confirmed as
+`conclusion: success`, head commit `4e2e06923d266243030bc2e22de7cb027c2cf36b`.
+The downloaded source artifact's `device-bridge-build.tar.gz` SHA-256 is
+`d92fd8cb2fb92ee5e5dd2fdfd168b546311da00de496b2f00634304b19eb7038`;
+the supplied sidecar matches. The new read-only `scripts/handoff_preflight.py`
+validated 56 archived source files, the complete inner manifest, canonical
+metadata, expected `0.1.1` version and existing upstream pins. Current result
+is **`awaiting_owner_candidate`**, with `device_contact: none`, native build /
+installation unverified and Gate B `not_verified`.
+
+13 new fail-closed offline preflight tests passed; full local suite is now
+**107 Node + 95 Python tests**, plus `npm run check`. No new native compile,
+on-device installation/activation, pairing, grant, SSH connection, UI mutation,
+recovery action or hardware/cross-network acceptance occurred. Source archive
+and SHA sidecar are under locally ignored `incoming/`; do not commit these
+handoff artifacts. CI association is verified by workflow metadata, but a SHA
+sidecar alone cannot prove origin. Source is not the missing native candidate.
+
+**Next:** owner executes the documented package-only mobile build and returns
+`dev.devicebridge.ui_0.1.1_iphoneos-arm64.deb`, `candidate-review.json` and
+`CANDIDATE_SHA256SUMS`. Rerun offline preflight, obtain the reviewed current
+package preflight, prepare the immutable host pack. Explicit separate owner
+approval and physical Gate B evidence are needed before advancing C–D.
+
+---
+
+# Earlier 2026-10-09 status — readiness cockpit
+
+**Device Bridge Gate B remains open.** AI-JB's parent Security Lab cockpit now
+has a read-only source-declaration readiness card for A–E with separate unchecked
+host/native/installation/physical/remote evidence levels. See the parent
+`GOAL081026.md` Heartbeat 001 and `README.md`. The card does not inspect current
+hardware, verify package state, or expose a control capability. It is not an
+authenticated Device Bridge operator interface.
+
+The local Device Bridge baseline was rerun after installing pinned host npm
+dependencies using `npm ci --ignore-scripts --no-audit --no-fund`. Two stale test
+assertions were corrected: `collect-git` now uses an explicit inclusive timestamp
+for September 2026 fixture commits instead of a drifting 10-day window; the HTML
+privacy test excludes stylesheet literals before checking that the tampered `999`
+value is not exposed in rendered content. Provider/report implementation and
+privacy contracts did not change.
+
+**At this earlier checkpoint:** `npm test` passed **107 Node + 82 Python tests**;
+`npm run check` passed; `node src/cli.mjs readiness` still reports
+`status: incomplete`, `B: hardware_required`, `C: blocked_by_B`. No native
+compilation or current phone/cross-network tests were executed. Local `build/`
+and `incoming/` directories were absent at that inspection, so no native candidate or
+Gate-B physical evidence was reviewed from those locations. Existing historical
+device notes below have not been promoted to current acceptance.
+
+---
+
 # Status — 2026-09-28
 
 **MobileLAM now has two real opt-in metadata providers; DeviceBridge hardware status did not change. Gate B remains open and still requires the owner/device physical acceptance path.**

@@ -148,7 +148,10 @@ static NSDictionary *Observe(NSDictionary *request) {
         return StateOnlyObservation(before, request, @"timeout");
     if (!Allowed(request)) return Error(@"PERMISSION_DENIED");
     if (Now() >= deadline) return Error(@"DEADLINE_EXCEEDED");
-    if (!payload) return StateOnlyObservation(before, request, axError.length > 0 ? @"unavailable" : @"empty");
+    // A partial AX tree accompanied by an error is not a trustworthy tap
+    // precondition, even if the completion also supplied a payload object.
+    if (axError.length > 0) return StateOnlyObservation(before, request, @"unavailable");
+    if (!payload) return StateOnlyObservation(before, request, @"empty");
     // Use raw native image rather than upstream point-sized JPEG re-encoding.
     __block UIImage *image = nil;
     __block NSData *png = nil;

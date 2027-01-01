@@ -15,14 +15,22 @@ try:
     from .review_ui_package import (
         DEFAULT_ARCHITECTURE,
         EXPECTED_PAYLOAD,
+        MAX_MEMBER_SIZE,
+        MAX_PACKAGE_SIZE,
+        MAX_TOTAL_PAYLOAD_SIZE,
         PACKAGE,
+        read_package,
         review_package_bytes,
     )
 except ImportError:  # Direct script execution keeps scripts/ on sys.path.
     from review_ui_package import (
         DEFAULT_ARCHITECTURE,
         EXPECTED_PAYLOAD,
+        MAX_MEMBER_SIZE,
+        MAX_PACKAGE_SIZE,
+        MAX_TOTAL_PAYLOAD_SIZE,
         PACKAGE,
+        read_package,
         review_package_bytes,
     )
 
@@ -47,6 +55,8 @@ def parse_control(text: str) -> dict[str, str]:
 
 
 def current_package_from_preflight(preflight: dict, expected_version: str) -> dict:
+    if not isinstance(preflight, dict) or preflight.get("installed") is not True:
+        raise ValueError("Current package preflight must explicitly confirm the package is installed.")
     matches = []
     for entry in preflight.get("packages", []):
         control = parse_control(entry.get("control", ""))
@@ -65,22 +75,29 @@ def current_package_from_preflight(preflight: dict, expected_version: str) -> di
     if not isinstance(files, list):
         raise ValueError("Current package file evidence is missing.")
     payload = {}
+    total_payload_size = 0
     for item in files:
         path = item.get("path")
         if not isinstance(path, str) or path in payload:
             raise ValueError("Malformed or duplicate current payload path.")
         digest = item.get("sha256")
         size = item.get("size")
-        if not isinstance(digest, str) or len(digest) != 64 or not isinstance(size, int) or size < 0:
+        if (not isinstance(digest, str) or len(digest) != 64 or
+                any(character not in "0123456789abcdef" for character in digest) or
+                type(size) is not int or size < 0 or size > MAX_MEMBER_SIZE):
             raise ValueError("Malformed current payload hash/size evidence.")
+        total_payload_size += size
+        if total_payload_size > MAX_TOTAL_PAYLOAD_SIZE:
+            raise ValueError("Current package payload exceeds the reviewed size limit.")
         payload[path] = {"sha256": digest, "size": size}
     if set(payload) != EXPECTED_PAYLOAD:
         raise ValueError("Current package payload does not match the restricted UI file set.")
     package_hash = entry.get("sha256")
     package_size = entry.get("size")
-    if not isinstance(package_hash, str) or len(package_hash) != 64:
+    if (not isinstance(package_hash, str) or len(package_hash) != 64 or
+            any(character not in "0123456789abcdef" for character in package_hash)):
         raise ValueError("Current package SHA-256 evidence is invalid.")
-    if not isinstance(package_size, int) or package_size <= 0:
+    if type(package_size) is not int or package_size <= 0 or package_size > MAX_PACKAGE_SIZE:
         raise ValueError("Current package size evidence is invalid.")
     return {
         "version": expected_version,
@@ -121,7 +138,7 @@ def prepare(*, review_path: Path, package_path: Path, current_preflight_path: Pa
             expected_current_version: str, expected_version: str, output: Path,
             plan_output: Path | None = None) -> dict:
     review = json.loads(review_path.read_text())
-    candidate_bytes = package_path.read_bytes()
+    candidate_bytes = read_package(package_path)
     candidate = validate_candidate(review, candidate_bytes, expected_version)
     current_preflight = json.loads(current_preflight_path.read_text())
     current = current_package_from_preflight(current_preflight, expected_current_version)

@@ -20,20 +20,25 @@ SAFE_ENV = {
     "LANG": "C",
 }
 ALLOWED_STATUS = {"install ok installed", "install ok triggers-awaited"}
+MAX_BOUND_FILE_SIZE = 64 * 1024 * 1024
 
 
 def sha256(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
-def read_bound_file(path: Path, expected_hash: str, expected_size: int) -> bytes:
-    fd = os.open(str(path), os.O_RDONLY | os.O_NOFOLLOW)
+def read_bound_file(path: Path, expected_hash: str, expected_size: int,
+                    *, require_root: bool = False) -> bytes:
+    if type(expected_size) is not int or expected_size < 0 or expected_size > MAX_BOUND_FILE_SIZE:
+        raise RuntimeError(f"Unexpected or oversized bound file: {path}")
+    fd = os.open(str(path), os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0))
     with os.fdopen(fd, "rb") as stream:
         info = os.fstat(stream.fileno())
-        if not stat.S_ISREG(info.st_mode) or info.st_size != expected_size:
+        if (not stat.S_ISREG(info.st_mode) or info.st_size != expected_size or
+                (require_root and (info.st_uid != 0 or info.st_mode & 0o022))):
             raise RuntimeError(f"Unexpected file type or size: {path}")
-        data = stream.read()
-    if sha256(data) != expected_hash:
+        data = stream.read(expected_size + 1)
+    if len(data) != expected_size or sha256(data) != expected_hash:
         raise RuntimeError(f"Hash mismatch: {path}")
     return data
 
@@ -58,11 +63,10 @@ def query_package() -> tuple[str, str]:
 def verify_installed_files(files: dict[str, dict], *, label: str) -> None:
     for relative, expected in files.items():
         path = Path("/") / relative
-        info = path.lstat()
-        if not stat.S_ISREG(info.st_mode) or info.st_uid != 0 or info.st_mode & 0o022:
-            raise RuntimeError(f"{label} file ownership/type/mode mismatch: {path}")
-        if info.st_size != expected["size"] or sha256(path.read_bytes()) != expected["sha256"]:
-            raise RuntimeError(f"{label} file hash/size mismatch: {path}")
+        try:
+            read_bound_file(path, expected["sha256"], expected["size"], require_root=True)
+        except (OSError, RuntimeError) as error:
+            raise RuntimeError(f"{label} file verification failed: {path}: {error}") from error
 
 
 def run(args, timeout=90):

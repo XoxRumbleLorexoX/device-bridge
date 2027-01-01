@@ -58,6 +58,7 @@ class HelperSetupTests(unittest.TestCase):
             with patch.object(s, 'STATE', state), patch.object(s, 'SHARED', shared), patch.object(s, 'invoke', side_effect=invoke), patch.object(s, 'owner', side_effect=owner_command):
                 checks = s.recovery_checks(initialized['device_id'], credential.read_text().strip())
             self.assertEqual(len(checks), 7)
+            self.assertIn('unknown_session_cancel_rejected_without_ui', checks)
             policy = json.loads((state/'policy.json').read_text())
             self.assertTrue(policy['operators']['operator']['revoked'])
             self.assertEqual(policy['operators']['operator']['grants'], {})

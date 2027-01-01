@@ -17,6 +17,18 @@ built/deployed/activated and the required real observe/tap/Unicode/cancel sequen
 has not passed. Cross-network control, broader deployment/rollback and an operator
 web page remain gated.
 
+The offline UI package reviewer caps candidate packages at 64 MiB, individual
+archive entries at 32 MiB, total unpacked content at 64 MiB, and each archive at
+32 entries (the Debian ar container is limited to its exact three expected
+members). These bounds protect local review from oversized or compressed inputs;
+passing review still does not prove an iOS build, installation, or device behavior.
+The generated owner upgrade applies the same 64 MiB package and payload limits,
+checks installed file hashes through no-follow bounded reads, and rejects current
+package preflight records outside those bounds. It remains an owner-operated,
+non-transactional package replacement with an explicitly retained previous `.deb`.
+The checked-in package inventory reports `installed: false` and is historical;
+upgrade preparation now requires a separate report that confirms `installed: true`.
+
 **MobileLAM MVP working now:** canonical privacy-classified event ingestion; semantic
 activity sessions; structured variables/observations/goals/outcome metrics; repeated
 single-action and multi-step workflow detection; bounded friction signals for rapid

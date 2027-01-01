@@ -54,6 +54,116 @@ export function sshArgs(config) {
     `${config.user}@${config.host}`, 'bridge-v1'];
 }
 
+function isRecord(value) {
+  return value !== null && typeof value === 'object' && !Array.isArray(value);
+}
+
+function validTypedError(error) {
+  if (!isRecord(error)) return false;
+  const { code, stage, next_step } = error;
+  return typeof code === 'string' && /^[A-Z][A-Z0-9_]{0,63}$/.test(code)
+    && typeof stage === 'string' && /^[a-z][a-z0-9_]{0,63}$/.test(stage)
+    && typeof next_step === 'string' && next_step.length >= 1 && next_step.length <= 256
+    && !/[\x00-\x1f\x7f]/.test(next_step);
+}
+
+const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const fixture = 'dev.devicebridge.fixture';
+
+function validObservation(data) {
+  return isRecord(data) && uuid.test(data.observation_id ?? '') && data.app === fixture
+    && data.locked === false && data.consistent === true && isRecord(data.screen)
+    && Number.isFinite(data.screen.width) && data.screen.width > 0
+    && Number.isFinite(data.screen.height) && data.screen.height > 0
+    && typeof data.epoch === 'string' && data.epoch.length > 0
+    && Number.isInteger(data.pid) && data.pid > 0
+    && Number.isFinite(data.captured_at) && data.captured_at > 0
+    && Array.isArray(data.elements) && data.elements.length <= 256
+    && data.elements.every(isRecord)
+    && (data.observation_mode === 'full' && data.ax_status === 'available'
+      || data.observation_mode === 'state_only'
+        && ['timeout', 'unavailable', 'empty', 'invalid_payload'].includes(data.ax_status)
+        && data.elements.length === 0 && data.screenshot_status === 'skipped'
+        && !Object.hasOwn(data, 'image'));
+}
+
+function verifiedActionMatchesObservation(data, request) {
+  // Text must be absent in the immediately preceding preflight observation;
+  // simply finding pre-existing text after an input proves no state change.
+  // Require the upgraded helper's explicit baseline check for every action
+  // with a text expectation, including actions it leaves unverified.
+  if (typeof request.expected_text === 'string') {
+    // A false baseline is never a legitimate acknowledgement: the helper
+    // refuses that request before dispatch. Do not accept it as "executed".
+    if (request.action?.kind === 'launch' || data.precondition_text_absent !== true) return false;
+    if (data.status !== 'verified') return true;
+    return data.evidence === 'New exact AX text postcondition matched.'
+      && data.after.elements.some(element => element.text === request.expected_text);
+  }
+  if (data.status !== 'verified') return true;
+  return request.action?.kind === 'launch' && data.evidence === 'Foreground fixture observed.';
+}
+
+// A generic {} acknowledgement cannot establish a session, observation or UI
+// action. These minimal method-specific contracts match the restricted helper;
+// they do not independently attest that the physical phone performed an action.
+export function validHelperData(method, data, request = {}) {
+  if (!isRecord(data)) return false;
+  switch (method) {
+    case 'capabilities':
+      return data.contract_version === 1 && data.backend === 'ios-mcp-restricted'
+        && Array.isArray(data.capabilities) && data.capabilities.length > 0
+        && data.capabilities.length <= 32 && data.capabilities.every(cap => isRecord(cap)
+          && typeof cap.name === 'string' && cap.name.length > 0
+          && ['unverified', 'unsupported'].includes(cap.status));
+    case 'status':
+      return data.helper_online === true && ['reduced_capability', 'recovery_required'].includes(data.state);
+    case 'session_open':
+      return uuid.test(data.session_id ?? '') && Number.isSafeInteger(data.fence) && data.fence > 0
+        && Number.isFinite(data.expires) && data.expires > 0 && data.app === fixture
+        && Array.isArray(data.scopes) && data.scopes.includes('observe')
+        && data.scopes.every(scope => scope === 'observe' || scope === 'control');
+    case 'observe':
+      return validObservation(data);
+    case 'act':
+      return ['verified', 'executed', 'dispatched'].includes(data.status)
+        && validObservation(data.after)
+        && (request.action?.kind === 'launch'
+          ? data.before_observation_id === null
+          : uuid.test(request.observation_id ?? '') && data.before_observation_id === request.observation_id)
+        && typeof data.evidence === 'string' && data.evidence.length > 0 && data.evidence.length <= 512
+        && verifiedActionMatchesObservation(data, request);
+    case 'cancel':
+      return data.state === 'stopped';
+    case 'result': {
+      const record = data.record;
+      if (!isRecord(record)) return false;
+      // The durable journal omits the `after` image/observation for privacy;
+      // validate the recorded envelope without requiring a fresh action ack.
+      if (record.status === 'OUTCOME_UNKNOWN')
+        return !Object.hasOwn(record, 'data') && !Object.hasOwn(record, 'error')
+          && (!Object.hasOwn(record, 'request_id') || record.request_id === request.lookup_id);
+      if (typeof request.lookup_id === 'string' && record.request_id !== request.lookup_id)
+        return false;
+      if (record.status === 'ok') return isRecord(record.data) && !Object.hasOwn(record, 'error');
+      if (record.status === 'error') return validTypedError(record.error) && !Object.hasOwn(record, 'data');
+      return false;
+    }
+    default:
+      return false;
+  }
+}
+
+// Do not treat a partial or malformed helper reply as proof of success.
+// The helper always returns one identity-bound envelope with either a data
+// object or a bounded, typed error. A broken reply leaves actions uncertain.
+export function validHelperReply(result, request, deviceId) {
+  if (!isRecord(result) || result.device_id !== deviceId || result.request_id !== request.request_id)
+    return false;
+  if (result.status === 'ok') return validHelperData(request.method, result.data, request) && !Object.hasOwn(result, 'error');
+  return result.status === 'error' && !Object.hasOwn(result, 'data') && validTypedError(result.error);
+}
+
 export class SSHTransport {
   constructor(config, { spawnProcess = spawn } = {}) {
     this.config = config;
@@ -112,6 +222,11 @@ export class SSHTransport {
       } catch { return finish(uncertain()); }
       timer = setTimeout(abort, Math.max(1, request.deadline * 1000 - Date.now()));
       child.on('error', () => finish(uncertain()));
+      // A broken stdout/stderr pipe can emit an error without the child itself
+      // emitting one. Treat either as an uncertain exchange, not an uncaught
+      // EventEmitter error that terminates the entire gateway process.
+      child.stdout.on('error', () => finish(uncertain()));
+      child.stderr.on('error', () => finish(uncertain()));
       child.stderr.resume(); // Never forward remote banners, content, or credentials.
       child.stdout.on('data', chunk => {
         if (done) return;
@@ -123,7 +238,7 @@ export class SSHTransport {
         if (code !== 0) return finish(uncertain());
         try {
           const result = JSON.parse(Buffer.concat(chunks).toString('utf8'));
-          if (result.device_id !== config.device_id || result.request_id !== envelope.request_id || !['ok', 'error'].includes(result.status)) throw Error();
+          if (!validHelperReply(result, envelope, config.device_id)) throw Error();
           finish(null, result);
         } catch { finish(uncertain()); }
       });

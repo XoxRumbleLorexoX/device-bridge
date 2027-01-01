@@ -21,6 +21,44 @@ against `SHA256SUMS`, and preserve the 40-character main commit associated with 
 workflow run. The archive was built twice from the exact pinned `ios-mcp` commit and
 compared byte-for-byte by CI before upload.
 
+Known successful source example (2026-09-29): `main` workflow run
+`36532512796`, commit `4e2e06923d266243030bc2e22de7cb027c2cf36b`.
+Its retained `device-bridge-build.tar.gz` has SHA-256
+`d92fd8cb2fb92ee5e5dd2fdfd168b546311da00de496b2f00634304b19eb7038`.
+Check CI run status and artifact association before relying on it. A downloaded
+archive with a self-consistent sidecar **does not cryptographically prove**
+which GitHub commit produced it. Do not substitute an artifact from a failed run.
+
+For the host-only, non-extracting handoff check, put the CI source archive and
+its supplied `SHA256SUMS` in the local, Git-ignored `incoming/` folder. Run from
+the Device Bridge repository root:
+
+```sh
+python3 scripts/handoff_preflight.py \
+  --repository-commit 4e2e06923d266243030bc2e22de7cb027c2cf36b
+```
+
+If a separate Mac-built package trio is available, report it without placing it in
+`incoming/` or treating it as the owner build:
+
+```sh
+python3 scripts/handoff_preflight.py \
+  --repository-commit 4e2e06923d266243030bc2e22de7cb027c2cf36b \
+  --host-candidate-dir build/host-build-20261009-DeviceBridgeUI-0.1.1
+```
+
+The report labels this `host_built_and_reviewed_not_owner_candidate`; the overall
+state remains `awaiting_owner_candidate`, and native build, installation and Gate B
+remain unverified. The host trio is reviewed offline only and cannot replace the
+owner-built package required for the physical handoff.
+
+The report validates the archive's outer and complete inner SHA-256 manifests,
+canonical regular-member paths, size bounds, candidate version and current
+reviewed upstream pins. It reports `awaiting_owner_candidate` until the mobile
+build outputs arrive. The command neither extracts source nor contacts the
+phone. Symlinked `incoming/` and host-candidate directories are refused. Do not
+include `incoming/` in commits or support bundles.
+
 ## 2. Owner builds the native candidate without installing it
 
 Transfer the exact verified `device-bridge-build.tar.gz` over an owner-trusted
@@ -44,6 +82,50 @@ Return those three files through the trusted owner channel. Do not rename the
 candidate `.deb` or `candidate-review.json`; the host handoff intentionally binds
 SHA sidecar basenames as well as bytes.
 
+After placing all three in `incoming/`, rerun `handoff_preflight.py`. It checks
+the sidecars and independently re-reviews the six-file candidate package.
+Without current-package evidence it returns `awaiting_current_preflight`.
+After separately obtaining the owner's reviewed current-package preflight,
+rerun the command with the extra option:
+
+To produce that report, the owner may choose to run the read-only checker locally
+on the phone. Transfer `scripts/capture_current_package_preflight.py`,
+`scripts/review_ui_package.py`, and the exact owner-retained previous `.deb` over
+the owner's trusted channel. Keep the two Python files together, then run from
+their directory (substitute the actual package path):
+
+```sh
+umask 077
+python3 capture_current_package_preflight.py \
+  --package /owner/chosen/path/previous-reviewed.deb \
+  > /owner/chosen/path/current-package-preflight.json
+```
+
+This only queries the installed package database and reads the six installed
+files; it does not install, change permissions, reload, or contact a network.
+The owner should inspect the report and transfer it back through the same trusted
+channel. If any check fails, no report is produced. Do not run this checker from
+the host against the phone or treat a host fixture as phone evidence.
+
+Then rerun the host command with the extra option:
+
+```sh
+python3 scripts/handoff_preflight.py \
+  --repository-commit 4e2e06923d266243030bc2e22de7cb027c2cf36b \
+  --current-preflight build/current-package-preflight.json
+```
+
+The current-package report must explicitly state `"installed": true` and list
+the live package's version and all six installed-file hashes. The repository's
+historical `evidence/package-preflight.json` states `"installed": false`; it
+describes a package artifact, not an installed package, and must not be used as
+the current state. The handoff fails closed for that report.
+
+The result `ready_to_prepare_pack` means **offline inputs checked only**: it
+does not establish that the previous package is still installed, the new
+package is installed, or any UI control works. Live current-device state must
+be verified through the approved owner procedure before replacement.
+
 ## 3. Host creates the immutable physical-test pack
 
 Place the returned native outputs beside the retained source artifact and run:
@@ -55,7 +137,7 @@ python3 scripts/prepare_physical_test.py \
   --candidate incoming/dev.devicebridge.ui_0.1.1_iphoneos-arm64.deb \
   --review incoming/candidate-review.json \
   --candidate-sums incoming/CANDIDATE_SHA256SUMS \
-  --current-preflight evidence/package-preflight.json \
+  --current-preflight build/current-package-preflight.json \
   --expected-current-version 0.1.0-2+debug \
   --expected-version 0.1.1 \
   --repository-commit <main-commit> \
@@ -66,6 +148,16 @@ Preparation fails closed if source/candidate sidecars contain extra or missing
 entries, any bytes changed, the candidate review is stale, package identity/version/
 architecture/payload changed, current-package evidence differs, the repository SHA
 is malformed, or the output directory already exists.
+
+The pack generator independently re-inspects the source archive even if an
+earlier handoff preflight passed: it verifies inner source hashes, safe archive
+members, candidate version and reviewed upstream pins. An archive is **not**
+trusted merely because someone regenerated its outer checksum after changing it.
+Checksum sidecars must be ordinary non-symlink files no larger than 4 KiB with
+plain filenames (no directory prefixes). The manifest records source-validation
+state and the number of verified source files. This remains **offline evidence**;
+the commit SHA is operator-supplied and is not cryptographically proven by the
+archive's checksums.
 
 A successful output directory contains:
 

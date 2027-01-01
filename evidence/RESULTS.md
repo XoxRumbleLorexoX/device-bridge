@@ -1,5 +1,213 @@
 # Evidence — 2026-09-19 (Europe/Zagreb)
 
+## DB-23 native state validation and partial-AX downgrade — 2026-10-10 (Mac only)
+
+- `device/helper.py`: rejects non-boolean truthy `consistent`, missing/blank
+  epoch, non-positive or non-integer PID, invalid/negative/non-finite capture
+  timestamp, and invalid screen dimensions before persisting observations.
+  Refreshed state is subject to identical checks before fixture input.
+- `device/BridgeUI.m`: an AX completion error downgrades even a partially
+  populated native callback to screenshot-free `state_only` (`unavailable`).
+  The earlier AX timeout/state-only handling is preserved.
+- `tests/test_degraded_observation.py`: malformed-state cases, invalid captured
+  time despite simulated timestamp replacement, invalid pre-input refresh
+  suppressing tap and Unicode, and a static native ordering assertion.
+  `tests/test_helper.py`: valid screen dimensions retained when testing
+  orientation staleness, ensuring that condition is exercised.
+- Fresh complete permitted host checks: **122/122 Node PASS**, **134/134
+  Python PASS**, with `tests/test_transport.py` intentionally excluded; nested
+  `npm run check`, `git diff --check` PASS; parent **39/39 Node PASS**,
+  `npm run check` and `git diff --check` PASS. One nonfatal SQLite resource
+  warning; no native compilation or physical device verification.
+- Regenerated **host-only and not executed/deployed** setup:
+  `build/owner-helper-setup-DB23-20261010/owner-helper-setup-v6.py`, SHA-256
+  `7ff673e4e4729ac0491105ef29effcac6d1b20a7f512322939d275477789355e`.
+  Its `owner-helper-setup-v6-review.json` reports exact current-source match,
+  helper SHA-256 `c2b79c2c197449a833ed5276815881343b3f193c0c0ac97f068f5d9eb5bd7367`,
+  `device_installed: false`, `device_tested: false`. Superseded v5 is stale;
+  neither candidate is the required native UI package.
+- No USB/SSH/device action, pairing, install, rights grant, real STOP, input,
+  jailbreak validation, Git staging/commit/push. **Gate B OPEN; C/D gated;
+  goal ACTIVE / INCOMPLETE** pending owner-built native UI artifact and
+  separately authorized supervised iPhone acceptance.
+
+## DB-22 full-AX-only input precondition — 2026-10-10 (Mac only)
+
+- `device/helper.py`: validates `observation_mode`/`ax_status` consistency;
+  refuses state-only observations with nonempty AX elements, screenshots or
+  invalid failure status; saves observation mode with short-lived preconditions.
+  Fixture tap/Unicode input requires both saved and refreshed AX observations
+  in `full` mode; any downgrade returns `STALE_OBSERVATION` before dispatch.
+- `src/transport.mjs`: only accepts `full`/available AX or well-formed,
+  screenshot-free, element-free degraded state-only observations; forged targets,
+  unknown modes and false text verification cannot become success.
+- Regressions in `tests/test_degraded_observation.py`, `tests/test_helper.py`
+  and `tests/transport.test.mjs`; full permitted Device Bridge suites:
+  **122/122 JavaScript and 131/131 Python PASS**, excluding restricted
+  `tests/test_transport.py`. `npm run check` and `git diff --check` PASS.
+  Parent AI-JB **39/39 Node PASS**, `npm run check`, `git diff --check` PASS.
+  Python emitted nonfatal unclosed-connection warnings.
+- Prepared but never executed or installed:
+  `build/owner-helper-setup-DB22-20261010/owner-helper-setup-v5.py`
+  SHA-256 `4a66001e5f092140fe86b5e843c2fa659afcaf4db78364d82e0f6f64064b857d`.
+  Neighboring `owner-helper-setup-v5-review.json` records exact current-source
+  byte match, helper SHA-256
+  `791e8b4a7cd6542539b3f4d410e7f4a410c2e2968ab9850f0ed00f46ae822d9e`,
+  `device_installed: false`, `device_tested: false`. Previous v4 fails
+  current-source review and must not be deployed.
+- No iPhone/USB/SSH, native UI build, pairing, grants, remote action, real STOP,
+  installation, Git staging, commit or push. State-only launch confirmation is
+  helper-reported foreground state, not verified physical input. **Gate B OPEN;
+  C/D gated; GOAL ACTIVE / INCOMPLETE.** Missing owner-built native `0.1.1`
+  package/review/checksum trio and truthful current installed-state evidence.
+
+## DB-21 fail-closed text baseline and fresh host setup — 2026-10-10
+
+- Host `src/transport.mjs` no longer accepts `precondition_text_absent: false`
+  on `dispatched` or `executed` fixture input with expected text. The real
+  helper rejects preexisting expected text without dispatch; every legitimate
+  successful action acknowledgement carries `true`. Contradictory helper replies
+  are `OUTCOME_UNKNOWN` with a separate cancel attempt, never input replay.
+- Device `device/helper.py` rejects empty/whitespace-only `expected_text` before
+  mutation. Python and Node regression tests cover invalid and valid paths.
+- New local, ignored, **non-executed** helper handoff:
+  `build/owner-helper-setup-DB21-20261010/owner-helper-setup-v4.py` SHA-256
+  `4bc6d44e9520c2142e04fb53a6a782e063244b4f34249fe27758dab482fe318a`.
+  Neighboring `owner-helper-setup-v4-review.json`: current-source byte-match,
+  helper hash `08441f204f2938827c67b6fdbebe88518f801d694a6900ee3e6380dd96bee8ee`,
+  `device_installed: false`, `device_tested: false`. Prior v3 failed the same
+  current-source reviewer as expected. Any subsequent embedded-source change
+  invalidates this v4 review.
+- Focused `node --test tests/transport.test.mjs tests/stdio.test.mjs`: **24 PASS**;
+  `test_helper.py`: **31 PASS**; `test_prepare_helper_setup.py`: **6 PASS**.
+  Full permitted tests: **121 JavaScript PASS + 128 Python PASS**, excluding
+  `tests/test_transport.py` per earlier restriction. Nested `npm run check`
+  and `git diff --check` PASS. Parent AI-JB `npm test`: **39 PASS**,
+  `npm run check`: PASS.
+- Only host simulation/static checks. No actual iPhone, SSH, USB, package build,
+  deployment, activation, grant/STOP/revocation, native execution, commit or push.
+  Offline helper setup v4 is **not** the missing owner-built native UI package.
+  Physical Gate B OPEN; C and D gated.
+
+## DB-20 absent-before / present-after proof for expected text — 2026-10-10 (Mac only)
+
+- `device/helper.py` compares fresh pre-action fixture AX elements against the
+  caller's exact `expected_text`. Already-visible text returns
+  `PRECONDITION_NOT_MET` before tap or insertion. A successful text-expected
+  action returns `precondition_text_absent: true`; `verified` additionally
+  requires exact AX text afterward and evidence `New exact AX text postcondition
+  matched.`. Launch with a text expectation is rejected.
+- `src/transport.mjs` rejects incomplete or false baseline proof (including
+  missing/non-boolean indicators), incorrect evidence, or missing post-action
+  text when a helper claims verification. Without a text postcondition an input
+  can be acknowledged but not marked verified.
+- `tests/test_helper.py` prevents duplicate insertion and tap when expected
+  text is already present and rejects text verification for launch.
+  `tests/transport.test.mjs` covers false/missing/malformed baseline flags;
+  `tests/stdio.test.mjs` exercises duplicate insertion through the simulated
+  MCP → transport → actual Python policy-helper path.
+- Focused Node transport/stdio tests: **23/23 PASS**; focused Python helper:
+  **30/30 PASS**. Full Device Bridge `npm test`: **120/120 Node + 132/132
+  Python PASS**; `npm run check` and nested `git diff --check` **PASS**.
+  Parent AI-JB `npm test`: **39/39 Node PASS**, `npm run check`: **PASS**.
+- Evidence limited to current Mac source, fixture simulations and test output.
+  No physical iPhone, SSH/USB connection, native compilation, package install,
+  grant, STOP/revoke or recovery command, Git staging, commit or push.
+  Helper-reported AX evidence can still be wrong/compromised; it is not an
+  independently attested screen transition. Prepared owner-helper v3 is stale.
+  **Physical Gate B OPEN; C/D gated.**
+
+## DB-19 action verification cannot be self-declared — 2026-10-10 (Mac only)
+
+- `src/transport.mjs`: accepting `verified` now additionally requires
+  exact AX text from the returned fixture observation when `expected_text` was
+  supplied, with matching semantic evidence; plain fixture launch checks
+  foreground evidence. A dispatched insertion/tap without a requested
+  postcondition is never promoted to `verified` by the Mac.
+- `tests/transport.test.mjs`: correct simulated `executed` status without a
+  postcondition; valid fixture launch/exact text verification; rejection of
+  missing/wrong AX text, arbitrary evidence and a falsely verified mutation.
+  The rejected mutation causes one separate cancel and no action retry.
+- `node --test tests/transport.test.mjs tests/stdio.test.mjs`: **23/23 PASS**.
+  `npm test` in Device Bridge: **120 Node + 129 Python PASS**; its
+  `npm run check`: **PASS**. Parent AI-JB: **39 Node PASS**, `npm run check`
+  **PASS**. Mac host/simulator only, no native/phone checks.
+- Existing owner work and Git changes preserved; no SSH/USB, live fixture
+  launch, tap, input, pairing, native build/install or commit/push. Helper
+  evidence is self-reported and not cryptographic device attestation. Owner
+  setup v3 is stale; physical Gate B **OPEN**, C/D gated.
+
+## DB-18 method-specific helper result enforcement — 2026-10-10 (Mac only)
+
+- `src/transport.mjs`: checks structural payloads for all seven helper
+  commands. Action success must include valid fixture observation and evidence
+  tied to the request; a valid cancel must explicitly report `stopped`.
+  `result` lookups validate historical records and lookup identity while
+  allowing the helper to omit private `after` evidence from its journal.
+- `tests/transport.test.mjs`: explicit success/rejection examples per command,
+  malformed and identity-mismatched journal replies, rejected pseudo-success,
+  and uncertain-action cancellation without resend.
+- `tests/simulated-server.mjs`: simulated MCP stdio calls verify actual Python
+  helper responses through the Mac reply validator. No live device I/O.
+- Focused `node --test tests/transport.test.mjs tests/stdio.test.mjs`:
+  **21/21 PASS**. Full `npm test`: **118 Node + 129 Python PASS**;
+  Device Bridge `npm run check`: **PASS**; parent `node --test
+  tests/*.test.mjs`: **39/39 PASS**; parent `npm run check`: **PASS**;
+  nested `git diff --check`: **PASS**.
+- Scope: existing dirty work preserved, no stage/commit/push, SSH, USB,
+  device pairing, phone tests, native build/install, local STOP or grant.
+  Physical Gate B **OPEN**, C/D gated. Retained helper setup v3 is stale.
+
+## DB-17 strictly checked SSH helper responses — 2026-10-10 (Mac only)
+
+- `src/transport.mjs` validates device/request identity and requires exactly
+  one well-formed success `data` object or bounded typed error structure.
+  Partial `ok` replies cannot confirm an action; corrupt responses are
+  uncertain and trigger the existing session cancel without replay.
+- `tests/transport.test.mjs` adds partial-success, malformed-error, valid-denial
+  and direct parser regression fixtures. No real connection is opened.
+- Focused `node --test tests/transport.test.mjs`: **15/15 PASS**.
+- Full nested `npm test`: **PASS** (Node and **129 Python** checks); nested
+  `npm run check`: **PASS**; parent `npm test`: **39/39 PASS**; parent
+  `npm run check`: **PASS**. All run on the local Mac.
+- No Device Bridge package or native device build, pairing, authentication
+  exchange, device input, recovery or physical gate evidence obtained.
+  Gate B **OPEN**, C/D gated. Prior owner-helper v3 candidate remains stale.
+
+## DB-16 SSH stdout/stderr errors — 2026-10-09 (Mac host only)
+
+- Implemented Node stream-error listeners in `src/transport.mjs` for both child
+  output pipes, using the existing fail-closed exchange/error/cancel path.
+- Added two regressions in `tests/transport.test.mjs`: failing stdout while
+  observing yields `DEVICE_OFFLINE` and kills that host process; failing
+  stderr during a mutation yields `OUTCOME_UNKNOWN`, a distinct authenticated
+  `cancel` request and **no** replay of `act`.
+- `node --test tests/transport.test.mjs`: **12/12 PASS**.
+- `npm test`: **110 Node + 129 Python PASS**; `npm run check`: **PASS**;
+  `git diff --check`: **PASS** (nested repository).
+- Parent AI-JB `npm run check`: **PASS**; `npm test`: **39/39 PASS**.
+- Simulated host child processes only. **No** real SSH, USB, owner phone,
+  native build, install, permission grant, respring, STOP/revoke or device
+  recovery. Gate B remains OPEN; Gate C/D remain gated. Prior owner-helper
+  setup v3 artifact is obsolete following the helper source edit and must not
+  be executed or deployed.
+
+## DB-15 refreshed owner setup source handoff — 2026-10-09 (host only)
+
+`python3 scripts/prepare_helper_setup.py --output
+build/owner-helper-setup-DB15-20261009/owner-helper-setup-v3.py` generated a
+61,265-byte script containing the current helper/owner/LICENSE source and the
+current setup template. `--review` matched every byte against the freshly
+reconstructed source and emitted a separate review JSON in the same ignored
+directory. SHA-256:
+`c15137b2939a998d8dd50745f0db2757fa34bd24f56e4a6a8e417ae7a5f5415a`.
+This snapshot is not device-installed, staged to the device or owner-approved.
+
+Focused regression test: **6/6 PASS**. Device Bridge full host suite: **108
+Node and 129 Python PASS**, `npm run check` PASS. Parent AI-JB: **31/31 Node
+PASS**, `npm run check` PASS. The physical fixture, recovery, installation and
+SSH gates were **not tested**. Previous v2 is known stale and must not be used.
+
 ## Tested host
 
 macOS host, Node **20.5.0**, npm **9.8.0**, Python **3.11.4**, installed Codex CLI

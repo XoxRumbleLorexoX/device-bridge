@@ -93,7 +93,10 @@ def recovery_checks(device_id, credential):
     require(request('session_open', grant_id=str(uuid.uuid4()))['error']['code'] == 'APPROVAL_REQUIRED', 'no_grant_no_session')
     owner('stop')
     require(request('status')['data']['state'] == 'recovery_required', 'stop_without_ui')
-    require(request('cancel', session_id=str(uuid.uuid4()))['data']['state'] == 'stopped', 'cancel_without_ui')
+    # Setup intentionally issues no grants and opens no sessions. A fabricated
+    # session must be rejected; independent STOP is the recovery mechanism here.
+    require(request('cancel', session_id=str(uuid.uuid4()))['error']['code'] == 'PERMISSION_DENIED',
+            'unknown_session_cancel_rejected_without_ui')
     owner('revoke', '--principal', 'operator')
     require(request('status')['error']['code'] == 'PERMISSION_DENIED', 'revoked_credential_rejected')
     lease = json.loads((SHARED / 'lease.json').read_text())

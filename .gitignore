@@ -1,5 +1,6 @@
 node_modules/
 build/
+incoming/
 __pycache__/
 *.pyc
 *.pem
