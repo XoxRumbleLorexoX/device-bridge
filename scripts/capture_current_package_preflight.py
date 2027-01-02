@@ -8,6 +8,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import re
 import stat
 import subprocess
 
@@ -72,15 +73,52 @@ def installed_package_state(*, dpkg_query: str = DPKG_QUERY,
     return version, architecture
 
 
+def _layout(system_root, uid):
+    """Validate the three rootless aliases without traversing any symlinks."""
+    def link(parent, name):
+        fd = os.open(system_root, DIRECTORY_FLAGS)
+        try:
+            for part in parent:
+                child = os.open(part, DIRECTORY_FLAGS, dir_fd=fd)
+                os.close(fd)
+                fd = child
+            info = os.stat(name, dir_fd=fd, follow_symlinks=False)
+            if not stat.S_ISLNK(info.st_mode) or info.st_uid != uid:
+                raise ValueError("Unexpected rootless alias type or owner")
+            return os.readlink(name, dir_fd=fd)
+        finally:
+            os.close(fd)
+
+    if not (system_root / "var").is_symlink():
+        return None
+    if not getattr(os, "O_NOFOLLOW", 0):
+        raise ValueError("Cannot verify rootless layout without O_NOFOLLOW")
+    if link([], "var") != "private/var":
+        raise ValueError("Unexpected var alias")
+    base = link(["private", "var"], "jb")
+    if not re.fullmatch(r"/private/preboot/[A-Fa-f0-9]{96}/dopamine-[A-Za-z0-9]{6}/procursus/?", base):
+        raise ValueError("Unexpected bootstrap alias")
+    parts = base.strip("/").split("/")
+    if link(parts + ["Library", "MobileSubstrate"], "DynamicLibraries") != "/var/jb/usr/lib/TweakInject":
+        raise ValueError("Unexpected DynamicLibraries alias")
+    return parts
+
+
 def installed_payload(*, system_root: Path, expected_payload: dict,
                       required_uid: int = 0) -> list[dict]:
     if set(expected_payload) != EXPECTED_PAYLOAD:
         raise ValueError("Reviewed package does not contain the exact UI payload")
+    layout = _layout(system_root, required_uid)
     output = []
     total_size = 0
     for relative in sorted(EXPECTED_PAYLOAD):
         expected = expected_payload[relative]
         components = relative.split("/")
+        if layout is not None:
+            tail = components[2:]
+            if tail[:3] == ["Library", "MobileSubstrate", "DynamicLibraries"]:
+                tail = ["usr", "lib", "TweakInject"] + tail[3:]
+            components = layout + tail
         directory = os.open(system_root, DIRECTORY_FLAGS)
         try:
             for component in components[:-1]:
@@ -108,6 +146,8 @@ def installed_payload(*, system_root: Path, expected_payload: dict,
             "size": info.st_size,
             "sha256": digest,
         })
+    if _layout(system_root, required_uid) != layout:
+        raise ValueError("Bootstrap changed during verification")
     return output
 
 

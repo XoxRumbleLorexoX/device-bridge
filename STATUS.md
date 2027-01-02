@@ -1109,3 +1109,8 @@ PR #5 implementation-head CI run `35855946445` passed the full `npm test` and
 `npm run check`. Final-head CI remains required after these documentation/status
 updates. No 0.1.1 native package has been built, transferred, installed, activated,
 or exercised on the phone by this GitHub-only work, so Gate B remains open.
+
+## 2027-01-02 · Gate B still open
+Owner-reported UI status and two payload hashes match historical records. Four documentation
+files, package review and runtime behaviour remain unverified on hardware. The checker now
+recognises the observed Dopamine layout and preserves the logical paths in its report.
