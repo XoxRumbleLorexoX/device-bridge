@@ -617,3 +617,7 @@ Independent helper setup prepared/preflighted; owner runs reviewed sudo setup to
   separate consent/minimization/threat-model design.
 - DeviceBridge Gate B remains independent and open; this provider work changes no
   native deployment, SSH authority, grants or physical-device acceptance state.
+
+## 2027-01-02 · Rootless preflight
+Check the installed UI with the owner-operated read-only checker against the retained package.
+Require all six files and the separately reviewed build before a replacement decision.

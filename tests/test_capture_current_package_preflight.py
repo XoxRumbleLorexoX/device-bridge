@@ -71,6 +71,55 @@ class CaptureCurrentPackagePreflightTests(unittest.TestCase):
         self.assertEqual(current["version"], NEW_VERSION)
         self.assertEqual(set(current["payload"]), EXPECTED_PAYLOAD)
 
+    def rootless(self):
+        base = "private/preboot/" + "A" * 96 + "/dopamine-Ab12Cd/procursus"
+        bootstrap = self.system_root / base
+        bootstrap.parent.mkdir(parents=True)
+        (self.system_root / "var/jb").rename(bootstrap)
+        (self.system_root / "private/var").mkdir()
+        (self.system_root / "var").rmdir()
+        (self.system_root / "var").symlink_to("private/var")
+        (self.system_root / "private/var/jb").symlink_to("/" + base + "/")
+        alias = bootstrap / "Library/MobileSubstrate/DynamicLibraries"
+        (bootstrap / "usr/lib").mkdir()
+        alias.rename(bootstrap / "usr/lib/TweakInject")
+        alias.symlink_to("/var/jb/usr/lib/TweakInject")
+        return bootstrap
+
+    def test_rootless_preserves_package_paths(self):
+        self.rootless()
+        self.test_matches_live_package_manager_and_all_six_installed_files()
+
+    def test_refuses_redirected_injection_directory(self):
+        alias = self.rootless() / "Library/MobileSubstrate/DynamicLibraries"
+        alias.unlink()
+        alias.symlink_to("/var/jb/usr/lib/Other")
+        with self.assertRaisesRegex(ValueError, "DynamicLibraries"):
+            self.capture()
+
+    def test_refuses_redirected_bootstrap(self):
+        self.rootless()
+        alias = self.system_root / "private/var/jb"
+        alias.unlink()
+        alias.symlink_to("/private/preboot/../../tmp/procursus")
+        with self.assertRaisesRegex(ValueError, "bootstrap"):
+            self.capture()
+
+    def test_refuses_nested_link_after_alias_mapping(self):
+        folder = self.rootless() / "usr/lib/TweakInject"
+        folder.rename(folder.with_name("other"))
+        folder.symlink_to("other")
+        with self.assertRaises(OSError):
+            self.capture()
+
+    def test_refuses_unexpected_var(self):
+        self.rootless()
+        alias = self.system_root / "var"
+        alias.unlink()
+        alias.symlink_to("private/var/../var")
+        with self.assertRaisesRegex(ValueError, "var alias"):
+            self.capture()
+
     def test_refuses_not_installed_package_manager_status(self):
         with self.assertRaisesRegex(ValueError, "does not report the UI package installed"):
             self.capture(self.query_result(status="deinstall ok config-files"))

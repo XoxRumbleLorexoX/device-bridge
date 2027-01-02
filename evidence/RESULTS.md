@@ -625,3 +625,9 @@ actual root/helper evidence; do not claim installation from unit tests.
 Phone setup-test result:42 isolated Python tests passed on Python3.9.9; full
 output in evidence/phone-helper-setup-tests.txt. No live grant or root deployment
 was created by these tests.
+
+## 2027-01-02 · Read-only preflight
+The owner reported dev.devicebridge.ui 0.1.0-2+debug, iphoneos-arm64, and matching
+SHA-256 values for the dylib and filter plist. Three paths matched the historical package
+digest. No inference of independent backups or a validated rollback. Twelve synthetic
+checker tests passed locally, including five rootless cases. No installation or UI input.
